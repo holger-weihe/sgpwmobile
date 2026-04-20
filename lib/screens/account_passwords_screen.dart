@@ -3954,6 +3954,31 @@ Please upload your certificates:
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: AppBar(
+        title: const Text('Password Vault'),
+        elevation: 1,
+        actions: [
+          // Avatar - clickable to edit
+          Padding(
+            padding: const EdgeInsets.all(8.0),
+            child: GestureDetector(
+              onTap: _pickAvatar,
+              child: Tooltip(
+                message: 'Click to change avatar',
+                child: CircleAvatar(
+                  backgroundColor: Colors.grey[300],
+                  backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty
+                      ? MemoryImage(base64Decode(_avatarBase64!))
+                      : null,
+                  child: _avatarBase64 == null || _avatarBase64!.isEmpty
+                      ? const Icon(Icons.person, color: Colors.grey)
+                      : null,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           // Offline/Online toggle

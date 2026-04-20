@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../models/user.dart';
 import '../services/user_auth_service.dart';
 import '../services/database_service.dart';
 import '../services/certificate_service.dart';
 import '../services/configuration_manager.dart';
 import '../services/biometric_auth_service.dart';
+import '../services/avatar_service.dart';
 import 'change_password_screen.dart';
 
 class AccountManagementScreen extends StatefulWidget {
@@ -30,6 +33,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   late CertificateService _certificateService;
   late ConfigurationManager _configManager;
   late BiometricAuthService _biometricAuthService;
+  late AvatarService _avatarService;
 
   List<User> _users = [];
   User? _currentUser;
@@ -38,12 +42,14 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   bool _isDeleting = false;
   bool _isTogglingBiometric = false;
   String? _errorMessage;
+  String? _avatarBase64;
 
   @override
   void initState() {
     super.initState();
     _initializeServices();
     _loadUsers();
+    _loadAvatar();
   }
 
   void _initializeServices() {
@@ -52,6 +58,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
     _certificateService = CertificateService();
     _configManager = ConfigurationManager();
     _biometricAuthService = BiometricAuthService(databaseService: _databaseService);
+    _avatarService = AvatarService();
   }
 
   Future<void> _loadUsers() async {
@@ -161,6 +168,58 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         _errorMessage = 'Failed to update biometric setting: $e';
         _isTogglingBiometric = false;
       });
+    }
+  }
+
+  Future<void> _loadAvatar() async {
+    if (widget.currentUsername.isEmpty) return;
+    final avatar = await _avatarService.getAvatar(widget.currentUsername);
+    if (mounted) {
+      setState(() {
+        _avatarBase64 = avatar;
+      });
+    }
+  }
+
+  Future<void> _pickAvatar() async {
+    try {
+      final ImagePicker picker = ImagePicker();
+      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+
+      if (image != null) {
+        await _avatarService.saveAvatar(widget.currentUsername, image.path);
+        if (mounted) {
+          final avatar = await _avatarService.getAvatar(widget.currentUsername);
+          setState(() {
+            _avatarBase64 = avatar;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Avatar updated successfully')),
+          );
+        }
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to update avatar: $e')),
+      );
+    }
+  }
+
+  Future<void> _deleteAvatar() async {
+    try {
+      await _avatarService.deleteAvatar(widget.currentUsername);
+      if (mounted) {
+        setState(() {
+          _avatarBase64 = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Avatar deleted successfully')),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to delete avatar: $e')),
+      );
     }
   }
 
@@ -349,6 +408,67 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                     borderRadius: BorderRadius.circular(8),
                                   ),
                                 ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            // Avatar Management
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: Colors.blue[50],
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.account_circle),
+                                      const SizedBox(width: 12),
+                                      const Text(
+                                        'Avatar',
+                                        style: TextStyle(fontWeight: FontWeight.bold),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Center(
+                                    child: GestureDetector(
+                                      onTap: _pickAvatar,
+                                      child: CircleAvatar(
+                                        radius: 50,
+                                        backgroundColor: Colors.grey[300],
+                                        backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty
+                                            ? MemoryImage(base64Decode(_avatarBase64!))
+                                            : null,
+                                        child: _avatarBase64 == null || _avatarBase64!.isEmpty
+                                            ? const Icon(Icons.person, size: 40, color: Colors.grey)
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      ElevatedButton.icon(
+                                        onPressed: _pickAvatar,
+                                        icon: const Icon(Icons.image),
+                                        label: const Text('Change Avatar'),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      if (_avatarBase64 != null && _avatarBase64!.isNotEmpty)
+                                        ElevatedButton.icon(
+                                          onPressed: _deleteAvatar,
+                                          icon: const Icon(Icons.delete),
+                                          label: const Text('Delete'),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
                             const SizedBox(height: 16),

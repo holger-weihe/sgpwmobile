@@ -253,7 +253,7 @@ class _AppNavigatorState extends State<AppNavigator> {
                   ),
                 ).then((_) {
                   // Refresh avatar in AccountPasswordsScreen after returning
-                  _accountPasswordsKey.currentState?.refreshAvatar();
+                  (_accountPasswordsKey.currentState as dynamic)?.refreshAvatar();
                   // Trigger rebuild to update avatar in main AppBar
                   setState(() {});
                 });

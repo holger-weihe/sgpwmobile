@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'models/user.dart';
 import 'models/auth_token.dart';
@@ -6,6 +7,7 @@ import 'services/safeguard_service.dart';
 import 'services/certificate_service.dart';
 import 'services/database_service.dart';
 import 'services/data_encryption_service.dart';
+import 'services/avatar_service.dart';
 import 'screens/authentication_screen.dart';
 import 'screens/account_management_screen.dart';
 import 'screens/setup_screen.dart';
@@ -49,6 +51,7 @@ class _AppNavigatorState extends State<AppNavigator> {
 
   // App services
   late SafeguardService _safeguardService;
+  late AvatarService _avatarService;
   AuthToken? _currentPasswordAuthToken; // Store password token across service recreation
 
   // State
@@ -56,6 +59,7 @@ class _AppNavigatorState extends State<AppNavigator> {
   bool _isInitialized = false;
   int _currentScreenIndex = 1; // Start at Password Vault (AccountPasswordsScreen)
   final GlobalKey<State<AccountPasswordsScreen>> _accountPasswordsKey = GlobalKey();
+  String? _avatarBase64;
 
   final Map<int, String> _screenTitles = {
     0: 'Safeguard Setup',
@@ -113,6 +117,10 @@ class _AppNavigatorState extends State<AppNavigator> {
     // Load user's configuration
     await _configManager.loadConfig(username: _currentUser!.username);
 
+    // Initialize avatar service and load avatar
+    _avatarService = AvatarService();
+    await _loadMainAvatar();
+
     // Create SafeguardService with per-user parameters
     final config = _configManager.config;
     if (config != null) {
@@ -134,6 +142,16 @@ class _AppNavigatorState extends State<AppNavigator> {
     // Rebuild UI after setup is complete
     if (mounted) {
       setState(() {});
+    }
+  }
+
+  Future<void> _loadMainAvatar() async {
+    if (_currentUser == null) return;
+    final avatar = await _avatarService.getAvatar(_currentUser!.username);
+    if (mounted) {
+      setState(() {
+        _avatarBase64 = avatar;
+      });
     }
   }
 
@@ -251,8 +269,9 @@ class _AppNavigatorState extends State<AppNavigator> {
                       onUserSwitched: _handleUserSwitch,
                     ),
                   ),
-                ).then((_) {
-                  // Refresh avatar in AccountPasswordsScreen after returning
+                ).then((_) async {
+                  // Refresh avatar in all screens after returning
+                  await _loadMainAvatar();
                   (_accountPasswordsKey.currentState as dynamic)?.refreshAvatar();
                   // Trigger rebuild to update avatar in main AppBar
                   setState(() {});
@@ -323,7 +342,12 @@ class _AppNavigatorState extends State<AppNavigator> {
               padding: const EdgeInsets.all(8.0),
               child: CircleAvatar(
                 backgroundColor: Colors.grey[300],
-                child: const Icon(Icons.person, color: Colors.grey),
+                backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty
+                    ? MemoryImage(base64Decode(_avatarBase64!))
+                    : null,
+                child: _avatarBase64 == null || _avatarBase64!.isEmpty
+                    ? const Icon(Icons.person, color: Colors.grey)
+                    : null,
               ),
             ),
         ],

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:collection/collection.dart';
 import '../models/account_tree.dart';
 import '../models/cached_account.dart';
@@ -13,6 +12,7 @@ import '../services/database_service.dart';
 import '../services/certificate_service.dart';
 import '../services/browser_auth_service.dart';
 import 'setup_screen.dart';
+import 'account_management_screen.dart';
 
 class AccountPasswordsScreen extends StatefulWidget {
   final ConfigurationManager configManager;
@@ -150,28 +150,8 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     await _loadAvatar();
   }
 
-  Future<void> _pickAvatar() async {
-    try {
-      final ImagePicker picker = ImagePicker();
-      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-
-      if (image != null && widget.currentUsername != null) {
-        await _avatarService.saveAvatar(widget.currentUsername!, image.path);
-        if (mounted) {
-          final avatar = await _avatarService.getAvatar(
-            widget.currentUsername!,
-          );
-          setState(() {
-            _avatarBase64 = avatar;
-          });
-        }
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to upload avatar: $e')));
-    }
-  }
+  // Avatar picking removed - now handled in AccountManagementScreen
+  // Avatar in this screen is for display and navigation only
 
   /// Perform authentication with certificate fallback to password
   /// Returns AuthToken on success, throws exception on failure
@@ -3964,13 +3944,26 @@ Please upload your certificates:
         title: const Text('Password Vault'),
         elevation: 1,
         actions: [
-          // Avatar - clickable to edit
+          // Avatar - clickable to navigate to account management
           Padding(
             padding: const EdgeInsets.all(8.0),
             child: GestureDetector(
-              onTap: _pickAvatar,
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => AccountManagementScreen(
+                      currentUsername: widget.currentUsername ?? 'User',
+                      onLogout: widget.onLogout ?? () {},
+                      onUserSwitched: (_) {},
+                    ),
+                  ),
+                ).then((_) {
+                  // Refresh avatar when returning
+                  _loadAvatar();
+                });
+              },
               child: Tooltip(
-                message: 'Click to change avatar',
+                message: 'Click to manage avatar',
                 child: CircleAvatar(
                   backgroundColor: Colors.grey[300],
                   backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty

@@ -57,6 +57,7 @@ class _AppNavigatorState extends State<AppNavigator> {
   // State
   User? _currentUser;
   bool _isInitialized = false;
+  bool _safeguardServiceReady = false; // Track if SafeguardService is initialized
   int _currentScreenIndex = 1; // Start at Password Vault (AccountPasswordsScreen)
   final GlobalKey<State<AccountPasswordsScreen>> _accountPasswordsKey = GlobalKey();
   String? _avatarBase64;
@@ -136,6 +137,9 @@ class _AppNavigatorState extends State<AppNavigator> {
         _safeguardService.setPasswordAuthToken(_currentPasswordAuthToken);
         print('[MAIN] Password auth token restored to new SafeguardService instance');
       }
+      
+      // Mark SafeguardService as ready BEFORE rebuild
+      _safeguardServiceReady = true;
     }
     
     // Rebuild UI after setup is complete
@@ -383,7 +387,13 @@ class _AppNavigatorState extends State<AppNavigator> {
             },
             onPasswordAuthToken: _onPasswordAuthToken,
             currentUsername: _currentUser?.username,
-            safeguardService: _safeguardService,
+            safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
+              serverAddress: _configManager.config?.serverAddress ?? '',
+              certificateService: _certificateService,
+              databaseService: _databaseService,
+              dataEncryptionService: _dataEncryptionService,
+              username: _currentUser?.username ?? '',
+            ),
             onNavigateToScreen: (index) {
               setState(() {
                 _currentScreenIndex = index;
@@ -395,7 +405,13 @@ class _AppNavigatorState extends State<AppNavigator> {
           AccountPasswordsScreen(
             key: _accountPasswordsKey,
             configManager: _configManager,
-            safeguardService: _safeguardService,
+            safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
+              serverAddress: _configManager.config?.serverAddress ?? '',
+              certificateService: _certificateService,
+              databaseService: _databaseService,
+              dataEncryptionService: _dataEncryptionService,
+              username: _currentUser?.username ?? '',
+            ),
             currentUsername: _currentUser?.username,
             onNavigateToScreen: (index) {
               setState(() {
@@ -407,7 +423,13 @@ class _AppNavigatorState extends State<AppNavigator> {
           ),
           RequestScreen(
             configManager: _configManager,
-            safeguardService: _safeguardService,
+            safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
+              serverAddress: _configManager.config?.serverAddress ?? '',
+              certificateService: _certificateService,
+              databaseService: _databaseService,
+              dataEncryptionService: _dataEncryptionService,
+              username: _currentUser?.username ?? '',
+            ),
           ),
         ],
       ),

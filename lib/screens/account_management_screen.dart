@@ -355,6 +355,12 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
       appBar: AppBar(
         title: const Text('Account Management'),
         elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () {
+            Navigator.pop(context);
+          },
+        ),
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())

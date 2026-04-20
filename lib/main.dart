@@ -251,7 +251,12 @@ class _AppNavigatorState extends State<AppNavigator> {
                       onUserSwitched: _handleUserSwitch,
                     ),
                   ),
-                );
+                ).then((_) {
+                  // Refresh avatar in AccountPasswordsScreen after returning
+                  _accountPasswordsKey.currentState?.refreshAvatar();
+                  // Trigger rebuild to update avatar in main AppBar
+                  setState(() {});
+                });
               } else if (value == 'logout') {
                 _handleLogout();
               }

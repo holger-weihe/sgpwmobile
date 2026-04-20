@@ -144,6 +144,12 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     }
   }
 
+  /// Public method to refresh avatar from storage
+  /// Called from main.dart when returning from AccountManagementScreen
+  Future<void> refreshAvatar() async {
+    await _loadAvatar();
+  }
+
   Future<void> _pickAvatar() async {
     try {
       final ImagePicker picker = ImagePicker();

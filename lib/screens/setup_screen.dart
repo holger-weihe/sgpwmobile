@@ -624,67 +624,6 @@ class _SetupScreenState extends State<SetupScreen> {
         title: const Text('Safeguard Setup'),
         elevation: 0,
         actions: [
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.menu),
-            tooltip: 'Menu',
-            onSelected: (String value) {
-              if (value == 'screen_0') {
-                _navigateToScreen(0);
-              } else if (value == 'screen_1') {
-                _navigateToScreen(1);
-              } else if (value == 'screen_2') {
-                _navigateToScreen(2);
-              } else if (value == 'screen_3') {
-                _navigateToScreen(3);
-              } else if (value == 'logout') {
-                widget.onLogout?.call();
-              }
-            },
-            itemBuilder: (BuildContext context) {
-              return <PopupMenuEntry<String>>[
-                const PopupMenuItem<String>(
-                  value: 'screen_0',
-                  child: Row(
-                    children: [
-                      Icon(Icons.settings, size: 20),
-                      SizedBox(width: 12),
-                      Text('Safeguard Setup'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'screen_1',
-                  child: Row(
-                    children: [
-                      Icon(Icons.link, size: 20),
-                      SizedBox(width: 12),
-                      Text('Connection'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'screen_2',
-                  child: Row(
-                    children: [
-                      Icon(Icons.vpn_key, size: 20),
-                      SizedBox(width: 12),
-                      Text('Password Vault'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem<String>(
-                  value: 'screen_3',
-                  child: Row(
-                    children: [
-                      Icon(Icons.api, size: 20),
-                      SizedBox(width: 12),
-                      Text('API Request'),
-                    ],
-                  ),
-                ),
-              ];
-            },
-          ),
           // Avatar display
           Padding(
             padding: const EdgeInsets.all(8.0),

@@ -7,7 +7,7 @@ import '../models/cached_account.dart';
 import '../models/auth_token.dart';
 import '../services/configuration_manager.dart';
 import '../services/safeguard_service.dart';
-import '../services/avatar_service.dart';
+
 import '../services/database_service.dart';
 import '../services/certificate_service.dart';
 import '../services/browser_auth_service.dart';
@@ -56,8 +56,6 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       {}; // Track which passwords are shown
   final Map<String, Map<String, dynamic>> _accountsById =
       {}; // Accounts keyed by ID for fast lookup
-  String? _avatarBase64;
-  late AvatarService _avatarService;
   late TextEditingController _searchController;
   String _searchQuery = '';
   // Dual-view state
@@ -73,10 +71,8 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     _safeguardService = widget.safeguardService;
     _databaseService = DatabaseService();
     _certificateService = CertificateService();
-    _avatarService = AvatarService();
     _searchController = TextEditingController();
     _searchController.addListener(_onSearchChanged);
-    _loadAvatar();
     _initializeOfflineMode();
   }
 
@@ -101,10 +97,8 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       _errorMessage = null;
       _isOfflineMode = true;
       _isListViewMode = false;
-      _avatarBase64 = null;
       
       // Reload for new user
-      _loadAvatar();
       _initializeOfflineMode();
     }
   }
@@ -134,24 +128,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     });
   }
 
-  Future<void> _loadAvatar() async {
-    if (widget.currentUsername == null) return;
-    final avatar = await _avatarService.getAvatar(widget.currentUsername!);
-    if (mounted) {
-      setState(() {
-        _avatarBase64 = avatar;
-      });
-    }
-  }
-
-  /// Public method to refresh avatar from storage
-  /// Called from main.dart when returning from AccountManagementScreen
-  Future<void> refreshAvatar() async {
-    await _loadAvatar();
-  }
-
-  // Avatar picking removed - now handled in AccountManagementScreen
-  // Avatar in this screen is for display and navigation only
+  // Avatar management is now centralized in main.dart
 
   /// Perform authentication with certificate fallback to password
   /// Returns AuthToken on success, throws exception on failure
@@ -3940,44 +3917,7 @@ Please upload your certificates:
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Password Vault'),
-        elevation: 1,
-        actions: [
-          // Avatar - clickable to navigate to account management
-          Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: GestureDetector(
-              onTap: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => AccountManagementScreen(
-                      currentUsername: widget.currentUsername ?? 'User',
-                      onLogout: widget.onLogout ?? () {},
-                      onUserSwitched: (_) {},
-                    ),
-                  ),
-                ).then((_) {
-                  // Refresh avatar when returning
-                  _loadAvatar();
-                });
-              },
-              child: Tooltip(
-                message: 'Click to manage avatar',
-                child: CircleAvatar(
-                  backgroundColor: Colors.grey[300],
-                  backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty
-                      ? MemoryImage(base64Decode(_avatarBase64!))
-                      : null,
-                  child: _avatarBase64 == null || _avatarBase64!.isEmpty
-                      ? const Icon(Icons.person, color: Colors.grey)
-                      : null,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+      // AppBar is handled by main.dart in the parent scaffold
       body: Column(
         children: [
           // Offline/Online toggle

@@ -620,25 +620,10 @@ class _SetupScreenState extends State<SetupScreen> {
     }
     
     return Scaffold(
-      appBar: AppBar(
+      appBar: widget.isStandalone ? AppBar(
         title: const Text('Safeguard Setup'),
         elevation: 0,
-        actions: [
-          // Avatar display
-          Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: CircleAvatar(
-              backgroundColor: Colors.grey[300],
-              backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty
-                  ? MemoryImage(base64Decode(_avatarBase64!))
-                  : null,
-              child: _avatarBase64 == null || _avatarBase64!.isEmpty
-                  ? const Icon(Icons.person, color: Colors.grey)
-                  : null,
-            ),
-          ),
-        ],
-      ),
+      ) : null,
       body: _buildContent(),
     );
   }

@@ -63,9 +63,8 @@ class _AppNavigatorState extends State<AppNavigator> {
 
   final Map<int, String> _screenTitles = {
     0: 'Safeguard Setup',
-    1: 'Connection',
-    2: 'Password Vault',
-    3: 'API Request',
+    1: 'Password Vault',
+    2: 'API Request',
   };
 
   @override
@@ -336,18 +335,39 @@ class _AppNavigatorState extends State<AppNavigator> {
               ];
             },
           ),
-          // Avatar display - centralized in AppBar
+          // Avatar display - clickable to navigate to account management
           if (_currentUser != null)
             Padding(
               padding: const EdgeInsets.all(8.0),
-              child: CircleAvatar(
-                backgroundColor: Colors.grey[300],
-                backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty
-                    ? MemoryImage(base64Decode(_avatarBase64!))
-                    : null,
-                child: _avatarBase64 == null || _avatarBase64!.isEmpty
-                    ? const Icon(Icons.person, color: Colors.grey)
-                    : null,
+              child: GestureDetector(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => AccountManagementScreen(
+                        currentUsername: _currentUser!.username,
+                        onLogout: _handleLogout,
+                        onUserSwitched: _handleUserSwitch,
+                      ),
+                    ),
+                  ).then((_) async {
+                    // Refresh avatar when returning
+                    await _loadMainAvatar();
+                    (_accountPasswordsKey.currentState as dynamic)?.refreshAvatar();
+                    setState(() {});
+                  });
+                },
+                child: Tooltip(
+                  message: 'Click to manage avatar',
+                  child: CircleAvatar(
+                    backgroundColor: Colors.grey[300],
+                    backgroundImage: _avatarBase64 != null && _avatarBase64!.isNotEmpty
+                        ? MemoryImage(base64Decode(_avatarBase64!))
+                        : null,
+                    child: _avatarBase64 == null || _avatarBase64!.isEmpty
+                        ? const Icon(Icons.person, color: Colors.grey)
+                        : null,
+                  ),
+                ),
               ),
             ),
         ],

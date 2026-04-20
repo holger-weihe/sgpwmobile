@@ -12,7 +12,6 @@ import '../services/database_service.dart';
 import '../services/certificate_service.dart';
 import '../services/browser_auth_service.dart';
 import 'setup_screen.dart';
-import 'account_management_screen.dart';
 
 class AccountPasswordsScreen extends StatefulWidget {
   final ConfigurationManager configManager;

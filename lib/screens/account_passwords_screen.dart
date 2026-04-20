@@ -550,17 +550,24 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       final freshAccountsData = _accountsData;
       final freshAccountsById = Map<String, Map<String, dynamic>>.from(_accountsById);
       
-      setState(() {
-        _isOfflineMode = true;
-        _isLoading = true;
-        _errorMessage = null;
-        // Clear all online data when switching to offline
-        _accountsData = null; // Clear online tree data
-        _accountsById.clear(); // Clear old account cache
-        _passwordCache.clear(); // Will be repopulated with offline passwords
-      });
-
       try {
+        // CRITICAL: Fetch and cache all passwords BEFORE going offline
+        // This ensures all passwords are available in offline mode
+        print('[MODE_SWITCH] 🔒 Fetching all passwords before switching to offline mode...');
+        await _fetchAllPasswordsEagerly();
+        print('[MODE_SWITCH] ✅ Password caching complete');
+        
+        // NOW set offline mode after password fetch completes
+        setState(() {
+          _isOfflineMode = true;
+          _isLoading = true;
+          _errorMessage = null;
+          // Clear all online data when switching to offline
+          _accountsData = null; // Clear online tree data
+          _accountsById.clear(); // Clear old account cache
+          _passwordCache.clear(); // Will be repopulated with offline passwords
+        });
+        
         // Try to load offline data first
         final treeNodes = await _databaseService.getAccountTreeForUser(
           widget.currentUsername!,

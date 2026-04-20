@@ -3063,7 +3063,7 @@ Please upload your certificates:
                         color: Colors.red.shade600,
                       ),
                     ),
-                  ] else if (passwordData['status'] == 'offline') ...[
+                  ] else if (password.isEmpty && passwordData['status'] == 'offline') ...[
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(12),
@@ -3082,7 +3082,7 @@ Please upload your certificates:
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Password not available in offline mode. Connect online to retrieve.',
+                              'Password not available. No cached password for this account.',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: Colors.amber.shade700,

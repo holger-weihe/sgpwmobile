@@ -325,65 +325,13 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         '[OFFLINE] Loaded ${cachedAccounts.length} cached accounts from database',
       );
       
-      // If no cached accounts but we have online access, switch to online mode to sync
-      if (cachedAccounts.isEmpty) {
-        print('[OFFLINE] No cached accounts, attempting to load from API...');
-        try {
-          final accountsData = await _safeguardService.getAccountsData();
-          if (accountsData.accounts.isNotEmpty) {
-            print('[OFFLINE] Loaded ${accountsData.accounts.length} accounts from API');
-            
-            // CRITICAL: Persist all accounts to database for offline access
-            if (widget.currentUsername != null) {
-              final allAccountIds = <String>{};
-              final cachedAccountsMap = <String, CachedAccount>{};
-              
-              // Add from flat accounts list
-              for (final acc in accountsData.accounts) {
-                if (acc is Map<String, dynamic>) {
-                  try {
-                    final ca = CachedAccount.fromApiData(
-                      acc,
-                      widget.currentUsername!,
-                      accountsData.endpoint,
-                    );
-                    allAccountIds.add(ca.id);
-                    cachedAccountsMap[ca.id] = ca;
-                  } catch (e) {
-                    print('[OFFLINE] Error creating CachedAccount: $e');
-                  }
-                }
-              }
-              
-              // Add from tree structure
-              if (accountsData.treeData?.containsKey('tree') ?? false) {
-                _collectAccountsFromTreeForCaching(
-                  accountsData.treeData!['tree'] as List,
-                  cachedAccountsMap,
-                  allAccountIds,
-                  accountsData,
-                );
-              }
-              
-              final newCachedAccounts = cachedAccountsMap.values.toList();
-              if (newCachedAccounts.isNotEmpty) {
-                try {
-                  await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
-                  await _databaseService.insertCachedAccounts(newCachedAccounts);
-                  cachedAccounts = newCachedAccounts;
-                  print('[OFFLINE] ✅ Persisted ${newCachedAccounts.length} accounts from API');
-                } catch (e) {
-                  print('[OFFLINE] Error persisting accounts: $e');
-                }
-              }
-            }
-          }
-        } catch (apiError) {
-          print('[OFFLINE] Failed to load from API: $apiError');
-          throw Exception(
-            'Offline cache is not yet initialized.\n\nTo use offline mode, first switch to online mode to sync and cache your passwords and account data.',
-          );
-        }
+      // In true offline mode, do NOT attempt API calls
+      // API calls should only occur when user explicitly switches to online mode or logs in
+      if (cachedAccounts.isEmpty && treeNodes.isEmpty) {
+        print('[OFFLINE] ⚠️ No offline cache initialized (empty tree nodes and no cached accounts)');
+        throw Exception(
+          'Offline cache is not yet initialized.\n\nTo use offline mode, first switch to online mode to sync and cache your passwords and account data.',
+        );
       }
       
       // Log what we loaded
@@ -419,12 +367,6 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         
         _accountsById[cachedAccount.id] = accountData;
         print('[OFFLINE_LOAD] Added account ${cachedAccount.id}: name=${cachedAccount.name}, url=${cachedAccount.url}, notes=${cachedAccount.notes}');
-      }
-
-      if (treeNodes.isEmpty && cachedAccounts.isEmpty) {
-        throw Exception(
-          'Offline cache is not yet initialized.\n\nTo use offline mode, first switch to online mode to sync and cache your passwords and account data.',
-        );
       }
 
       // Pre-load passwords from database for offline mode

@@ -57,7 +57,6 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       {}; // Accounts keyed by ID for fast lookup
   late TextEditingController _searchController;
   String _searchQuery = '';
-  bool _showExpiredAccounts = false; // Toggle to include/exclude expired accounts
   // Dual-view state
   bool _isListViewMode = false; // false = Tree View, true = Account List
   bool _accountListExpanded = false; // Account List section collapse state
@@ -1674,11 +1673,6 @@ Please upload your certificates:
     String searchText = '';
     
     if (_isAccount(node)) {
-      // Check expiration filter first
-      if (!_shouldShowAccount(node)) {
-        return null; // Skip expired accounts if toggle is off
-      }
-      
       // For offline accounts, use AccountName/Name from the node (populated during offline tree build)
       if (node.containsKey('_isOfflineAccount') && node['_isOfflineAccount'] == true) {
         // Check all possible field names for account name in offline mode
@@ -1783,9 +1777,6 @@ Please upload your certificates:
   List<Map<String, dynamic>> _getFlatAccountList() {
     // Use cached accounts from _accountsById (populated during data load)
     var flatList = _accountsById.values.toList();
-
-    // Apply expiration filter first
-    flatList = flatList.where((account) => _shouldShowAccount(account)).toList();
 
     // Apply search filter
     if (_searchQuery.isNotEmpty) {
@@ -2496,28 +2487,6 @@ Please upload your certificates:
       return true;
     }
     return false;
-  }
-
-  /// Check if an account is expired based on ExpirationDate field
-  bool _isAccountExpired(Map<String, dynamic> account) {
-    final expirationDateStr = account['ExpirationDate'] as String?;
-    if (expirationDateStr == null) return false;
-    
-    final expirationDate = DateTime.tryParse(expirationDateStr);
-    if (expirationDate == null) return false;
-    
-    return DateTime.now().isAfter(expirationDate);
-  }
-
-  /// Filter accounts by expiration status based on _showExpiredAccounts toggle
-  bool _shouldShowAccount(Map<String, dynamic> account) {
-    final isExpired = _isAccountExpired(account);
-    
-    // If showing expired accounts, always show
-    if (_showExpiredAccounts) return true;
-    
-    // Otherwise, only show non-expired accounts
-    return !isExpired;
   }
 
   void _showAccountDetailsDialog(Map<String, dynamic> account) {
@@ -4008,42 +3977,6 @@ Please upload your certificates:
                 ),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
-            ),
-          ),
-          // Show Expired Accounts toggle
-          Container(
-            padding: const EdgeInsets.all(12),
-            color: Colors.amber.shade50,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.warning_amber,
-                      color: Colors.amber.shade700,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Show Expired Accounts',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.amber.shade900,
-                      ),
-                    ),
-                  ],
-                ),
-                Switch(
-                  value: _showExpiredAccounts,
-                  onChanged: (value) {
-                    setState(() {
-                      _showExpiredAccounts = value;
-                    });
-                  },
-                  activeColor: Colors.amber.shade700,
-                ),
-              ],
             ),
           ),
           // View Mode toggle

@@ -165,19 +165,23 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     } catch (certError) {
       appLog('[AUTH_FALLBACK] ⚠️ Certificate auth failed: $certError');
       
-      // Step 2: Try password-based authentication with stored credentials
+      // Step 2: Password login. The password is never stored: ask the user
+      // for it, use it for this one login, and keep only the token in memory.
       final config = widget.configManager.config;
-      if (config?.authenticationUsername != null && 
-          config?.authenticationPassword != null && 
+      if (config?.authenticationUsername != null &&
           config?.authenticationProviderName != null &&
           config?.authenticationRstsProviderId != null) {
+        final password = await _promptForSafeguardPassword(config!.authenticationUsername!);
+        if (password == null) {
+          throw Exception('Password login cancelled');
+        }
         try {
           appLog('[AUTH_FALLBACK] Step 2: Attempting password-based authentication...');
           final token = await _safeguardService.authenticateWithPassword(
-            providerName: config!.authenticationProviderName!,
+            providerName: config.authenticationProviderName!,
             rstsProviderId: config.authenticationRstsProviderId!,
             username: config.authenticationUsername!,
-            password: config.authenticationPassword!,
+            password: password,
           );
           appLog('[AUTH_FALLBACK] ✅ Password-based auth successful');
           return token;
@@ -186,10 +190,20 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           throw Exception('Both certificate and password auth failed. Certificate: $certError, Password: $passError');
         }
       } else {
-        appLog('[AUTH_FALLBACK] No stored credentials available for password auth');
-        throw Exception('Certificate auth failed and no stored credentials for password auth. Certificate error: $certError');
+        appLog('[AUTH_FALLBACK] No password login configured');
+        throw Exception('Certificate auth failed and no password login is configured. Certificate error: $certError');
       }
     }
+  }
+
+  /// Ask the user for their Safeguard password. Returns null if cancelled.
+  Future<String?> _promptForSafeguardPassword(String username) async {
+    if (!mounted) return null;
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _SafeguardPasswordDialog(username: username),
+    );
   }
 
   /// Attempt automatic authentication if setup is complete
@@ -199,7 +213,22 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     
     appLog('[AUTO_AUTH] Attempting automatic authentication...');
     AuthToken? token;
-    
+
+    // Reuse a token that is still valid (kept in memory for this app session),
+    // so password-login users aren't asked for their password again.
+    if (_safeguardService.isAuthenticated) {
+      appLog('[AUTO_AUTH] Existing token still valid, skipping login');
+      setState(() {
+        _isOfflineMode = false;
+      });
+      final user = await _databaseService.getUser(widget.currentUsername!);
+      if (user != null && user.isOffline) {
+        await _databaseService.updateUser(user.copyWith(isOffline: false));
+      }
+      _loadAccountData();
+      return;
+    }
+
     try {
       token = await _performAuthenticationWithFallback();
     } catch (e) {
@@ -889,7 +918,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
   }
 
   /// Check that a server address and at least one login method are configured:
-  /// a client certificate + key for this user, or stored password credentials.
+  /// a client certificate + key for this user, or a password-login provider and username.
   /// (Matches _performAuthenticationWithFallback: certificate first, then password.)
   Future<bool> _checkPrerequisites() async {
     try {
@@ -906,8 +935,8 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       final hasCertificate = cert != null && cert.isNotEmpty && key != null && key.isNotEmpty;
 
       // Password login
+      // (the password itself is asked for at login, never stored)
       final hasPasswordLogin = config.authenticationUsername != null &&
-          config.authenticationPassword != null &&
           config.authenticationProviderName != null &&
           config.authenticationRstsProviderId != null;
 
@@ -976,7 +1005,7 @@ Certificate login failed and no working password login is configured.
 
 What you can do:
 1. Open Setup
-2. Upload your client certificate and private key, or enter password login credentials and use "Test Connection"
+2. Upload your client certificate and private key, or choose a password login provider and username
 3. Save and try again
         '''.trim();
       }
@@ -4013,6 +4042,69 @@ What you can do:
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Asks for the Safeguard password for one login. The password is returned
+/// to the caller and never stored.
+class _SafeguardPasswordDialog extends StatefulWidget {
+  final String username;
+
+  const _SafeguardPasswordDialog({required this.username});
+
+  @override
+  State<_SafeguardPasswordDialog> createState() => _SafeguardPasswordDialogState();
+}
+
+class _SafeguardPasswordDialogState extends State<_SafeguardPasswordDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_controller.text.isNotEmpty) {
+      Navigator.of(context).pop(_controller.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Safeguard login'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Enter the Safeguard password for ${widget.username}.'),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _controller,
+            obscureText: true,
+            autofocus: true,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              labelText: 'Password',
+              prefixIcon: Icon(Icons.lock),
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _submit,
+          child: const Text('Log in'),
+        ),
+      ],
     );
   }
 }

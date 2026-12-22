@@ -5,7 +5,6 @@ class SafeguardConfig {
   final String? authenticationProviderName;
   final String? authenticationRstsProviderId;
   final String? authenticationUsername;
-  final String? authenticationPassword;
 
   /// SHA-256 fingerprint of the appliance's TLS certificate that the user
   /// explicitly chose to trust (for certificates not trusted by the OS,
@@ -19,7 +18,6 @@ class SafeguardConfig {
     this.authenticationProviderName,
     this.authenticationRstsProviderId,
     this.authenticationUsername,
-    this.authenticationPassword,
     this.pinnedCertSha256,
   });
 
@@ -31,7 +29,6 @@ class SafeguardConfig {
       authenticationProviderName: json['authenticationProviderName'] as String?,
       authenticationRstsProviderId: json['authenticationRstsProviderId'] as String?,
       authenticationUsername: json['authenticationUsername'] as String?,
-      authenticationPassword: json['authenticationPassword'] as String?,
       pinnedCertSha256: json['pinnedCertSha256'] as String?,
     );
   }
@@ -44,7 +41,6 @@ class SafeguardConfig {
       'authenticationProviderName': authenticationProviderName,
       'authenticationRstsProviderId': authenticationRstsProviderId,
       'authenticationUsername': authenticationUsername,
-      'authenticationPassword': authenticationPassword,
       'pinnedCertSha256': pinnedCertSha256,
     };
   }
@@ -58,7 +54,6 @@ class SafeguardConfig {
     String? authenticationProviderName,
     String? authenticationRstsProviderId,
     String? authenticationUsername,
-    String? authenticationPassword,
     String? pinnedCertSha256,
     bool clearPin = false,
   }) {
@@ -71,7 +66,6 @@ class SafeguardConfig {
       authenticationRstsProviderId:
           authenticationRstsProviderId ?? this.authenticationRstsProviderId,
       authenticationUsername: authenticationUsername ?? this.authenticationUsername,
-      authenticationPassword: authenticationPassword ?? this.authenticationPassword,
       pinnedCertSha256: clearPin ? null : (pinnedCertSha256 ?? this.pinnedCertSha256),
     );
   }

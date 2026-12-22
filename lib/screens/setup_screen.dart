@@ -92,9 +92,6 @@ class _SetupScreenState extends State<SetupScreen> {
       if (config.authenticationUsername != null) {
         _passwordLoginUsernameController.text = config.authenticationUsername!;
       }
-      if (config.authenticationPassword != null) {
-        _passwordLoginPasswordController.text = config.authenticationPassword!;
-      }
     }
     
     // Listen for server address changes and reload providers
@@ -401,7 +398,8 @@ class _SetupScreenState extends State<SetupScreen> {
         );
       }
 
-      // Save configuration with username and password authentication credentials
+      // Save configuration. The password-login password is never saved: it is
+      // asked for at login and only the resulting token is kept in memory.
       final rstsProviderId = _selectedProviderData!['RstsProviderId'] as String? ?? _selectedAuthProvider;
       final config = SafeguardConfig(
         serverAddress: _serverAddressController.text.trim(),
@@ -410,7 +408,6 @@ class _SetupScreenState extends State<SetupScreen> {
         authenticationProviderName: _selectedAuthProvider,
         authenticationRstsProviderId: rstsProviderId,
         authenticationUsername: _passwordLoginUsernameController.text.isNotEmpty ? _passwordLoginUsernameController.text : null,
-        authenticationPassword: _passwordLoginPasswordController.text.isNotEmpty ? _passwordLoginPasswordController.text : null,
         pinnedCertSha256: _pinnedCertSha256,
       );
 
@@ -1028,7 +1025,7 @@ class _SetupScreenState extends State<SetupScreen> {
           ExpansionTile(
             title: Row(
               children: [
-                if (_selectedAuthProvider != null && _passwordLoginUsernameController.text.isNotEmpty && _passwordLoginPasswordController.text.isNotEmpty)
+                if (_selectedAuthProvider != null && _passwordLoginUsernameController.text.isNotEmpty)
                   Icon(Icons.check_circle, color: Colors.green.shade700, size: 20)
                 else
                   Icon(Icons.info_outline, color: Colors.grey.shade700, size: 20),

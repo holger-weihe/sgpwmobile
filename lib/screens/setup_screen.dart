@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 import 'dart:async';
 import '../models/safeguard_config.dart';
@@ -8,7 +7,6 @@ import '../models/user.dart';
 import '../models/auth_token.dart';
 import '../services/certificate_service.dart';
 import '../services/configuration_manager.dart';
-import '../services/avatar_service.dart';
 import '../services/safeguard_service.dart';
 import '../services/tls_trust.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
@@ -51,8 +49,6 @@ class _SetupScreenState extends State<SetupScreen> {
   String? _privateKeyContent;
   bool _isLoading = false;
   String? _errorMessage;
-  String? _avatarBase64;
-  late AvatarService _avatarService;
   Timer? _providerDebounceTimer;
   
   // Password login related
@@ -76,7 +72,6 @@ class _SetupScreenState extends State<SetupScreen> {
   @override
   void initState() {
     super.initState();
-    _avatarService = AvatarService();
     
     if (widget.configManager.hasConfig) {
       final config = widget.configManager.config!;
@@ -140,7 +135,6 @@ class _SetupScreenState extends State<SetupScreen> {
       });
     });
     
-    _loadAvatar();
     _loadCertificatesAndKeys();
     _loadAuthenticationProviders();
   }
@@ -182,41 +176,6 @@ class _SetupScreenState extends State<SetupScreen> {
       }
     } catch (e) {
       appLog('Error loading certificates: $e');
-    }
-  }
-
-
-
-  Future<void> _loadAvatar() async {
-    if (widget.currentUsername == null) return;
-    final avatar = await _avatarService.getAvatar(widget.currentUsername!);
-    if (mounted) {
-      setState(() {
-        _avatarBase64 = avatar;
-      });
-    }
-  }
-
-
-
-  Future<void> _pickAvatar() async {
-    try {
-      final ImagePicker picker = ImagePicker();
-      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-      
-      if (image != null && widget.currentUsername != null) {
-        await _avatarService.saveAvatar(widget.currentUsername!, image.path);
-        if (mounted) {
-          final avatar = await _avatarService.getAvatar(widget.currentUsername!);
-          setState(() {
-            _avatarBase64 = avatar;
-          });
-        }
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to upload avatar: $e')),
-      );
     }
   }
 
@@ -546,30 +505,6 @@ class _SetupScreenState extends State<SetupScreen> {
         });
       }
     }
-  }
-
-  Future<void> _navigateToScreen(int screenIndex) async {
-    // Save current config before navigating to allow viewing other screens
-    if (_serverAddressController.text.isNotEmpty) {
-      try {
-        final address = _serverAddressController.text.trim();
-        final existing = widget.configManager.config;
-        // Keep the rest of the saved configuration (credentials, pin)
-        final config = existing != null
-            ? existing.copyWith(serverAddress: address, pinnedCertSha256: _pinnedCertSha256, clearPin: _pinnedCertSha256 == null)
-            : SafeguardConfig(
-                serverAddress: address,
-                certificateKey: 'safeguard_certificate',
-                privateKeyKey: 'safeguard_private_key',
-                pinnedCertSha256: _pinnedCertSha256,
-              );
-        await widget.configManager.saveConfig(config, username: widget.currentUsername);
-      } catch (e) {
-        // Silently fail - config save not critical for navigation
-      }
-    }
-    
-    widget.onNavigateToScreen?.call(screenIndex);
   }
 
   Future<void> _testConnection() async {

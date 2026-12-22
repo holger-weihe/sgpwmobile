@@ -214,12 +214,10 @@ class DatabaseService {
         } catch (e) {
           appLog('[DATABASE] Error deleting old database for $username: $e');
         }
-        // Recursively open database which will trigger onCreate
-        return _initDatabaseForUser(username);
+      } else {
+        appLog('[DATABASE] 🔗 Opened database: $dbFileName for user=$username');
+        return db;
       }
-
-      appLog('[DATABASE] 🔗 Opened database: $dbFileName for user=$username');
-      return db;
     } catch (e) {
       appLog('[DATABASE] Error opening database for user=$username: $e. Deleting and recreating...');
       try {
@@ -240,19 +238,14 @@ class DatabaseService {
       // CRITICAL: Enable FOREIGN KEY constraints (SQLite disabled by default)
       await db.execute('PRAGMA foreign_keys = ON');
       appLog('[DATABASE] ✅ FOREIGN KEY constraints ENABLED after error recovery for user=$username');
-      
+
       return db;
     }
-  }
 
-  /// Deprecated: Use getDatabase(username) instead
-  /// This getter is only for backwards compatibility
-  @deprecated
-  Future<Database> get database async {
-    throw Exception(
-      'DatabaseService.database getter is deprecated. '
-      'Use getDatabase(username) instead to get user-specific database.'
-    );
+    // The schema check failed and the old file was deleted: open it again,
+    // which creates the tables. This stays outside the try block, so a
+    // failure here is not handled as another broken database.
+    return _initDatabaseForUser(username);
   }
 
   /// Check if critical tables and columns exist in the database

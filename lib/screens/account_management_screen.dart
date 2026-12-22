@@ -40,7 +40,6 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   List<User> _users = [];
   User? _currentUser;
   bool _isLoading = true;
-  String? _deleteConfirmUsername;
   bool _isDeleting = false;
   bool _isTogglingBiometric = false;
   String? _errorMessage;
@@ -101,17 +100,6 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         _isLoading = false;
       });
       appLog('[ACCOUNT_MGMT] Error loading user: $e');
-    }
-  }
-
-  Future<void> _CheckBiometricAvailability() async {
-    try {
-      final isAvailable = await _biometricAuthService.canUseBiometric();
-      if (mounted) {
-        appLog('Biometric available: $isAvailable');
-      }
-    } catch (e) {
-      appLog('Error checking biometric: $e');
     }
   }
 
@@ -201,17 +189,17 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
 
       if (image != null) {
         await _avatarService.saveAvatar(widget.currentUsername, image.path);
-        if (mounted) {
-          final avatar = await _avatarService.getAvatar(widget.currentUsername);
-          setState(() {
-            _avatarBase64 = avatar;
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Avatar updated successfully')),
-          );
-        }
+        final avatar = await _avatarService.getAvatar(widget.currentUsername);
+        if (!mounted) return;
+        setState(() {
+          _avatarBase64 = avatar;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Avatar updated successfully')),
+        );
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to update avatar: $e')),
       );
@@ -230,6 +218,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         );
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to delete avatar: $e')),
       );
@@ -267,10 +256,6 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
           if (username == widget.currentUsername) {
             widget.onLogout();
           }
-
-          setState(() {
-            _deleteConfirmUsername = null;
-          });
         }
       } else {
         setState(() {

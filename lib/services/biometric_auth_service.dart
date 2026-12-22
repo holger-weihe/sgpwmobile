@@ -7,9 +7,10 @@ import 'package:sgpwmobile/utils/app_log.dart';
 
 /// Service for handling biometric authentication.
 ///
-/// Fingerprint login also unlocks the user's data key. On Android the data
-/// key is wrapped by a Keystore key that only a fingerprint can unlock, so
-/// the fingerprint check and the unlock are one step.
+/// Biometric login also unlocks the user's data key. On Android and iOS the
+/// data key is held by a platform key that only biometrics can unlock (Keystore
+/// key / Face ID or Touch ID Keychain item), so the check and the unlock are
+/// one step.
 class BiometricAuthService {
   final DatabaseService _databaseService;
   final DataEncryptionService _encryptionService;
@@ -41,8 +42,8 @@ class BiometricAuthService {
     }
   }
 
-  /// Turn on fingerprint login for a logged-in user. Asks for the
-  /// fingerprint and stores the user's data key so that only a fingerprint
+  /// Turn on biometric login for a logged-in user. Asks for Face ID or a
+  /// fingerprint and stores the user's data key so that only biometrics
   /// can unlock it.
   Future<BiometricResult> enrollBiometric({
     required String username,
@@ -56,14 +57,14 @@ class BiometricAuthService {
         );
       }
 
-      final reason = 'Turn on fingerprint login for $username';
+      final reason = 'Turn on biometric login for $username';
       if (!await _encryptionService.usesBiometricBoundKey()) {
-        // No fingerprint-bound key on this platform: check the fingerprint here
+        // No biometric-bound key on this platform: check biometrics here
         final ok = await _authenticateWithBiometric(reason: reason);
         if (!ok) {
           return BiometricResult(
             success: false,
-            message: 'Fingerprint check failed or was cancelled.',
+            message: 'Face ID or fingerprint check failed or was cancelled.',
           );
         }
       }
@@ -74,14 +75,14 @@ class BiometricAuthService {
 
       return BiometricResult(
         success: true,
-        message: 'Fingerprint login turned on.',
+        message: 'Biometric login turned on.',
       );
     } on BiometricKeyException catch (e) {
       return BiometricResult(success: false, message: e.userMessage);
     } on EncryptionLockedException {
       return BiometricResult(
         success: false,
-        message: 'Log in with your password first, then turn on fingerprint login.',
+        message: 'Log in with your password first, then turn on biometric login.',
       );
     } catch (e) {
       appLog('Error enrolling biometric: $e');
@@ -167,7 +168,7 @@ class BiometricAuthService {
       final reason = 'Authenticate as $username';
       try {
         if (!await _encryptionService.usesBiometricBoundKey()) {
-          // No fingerprint-bound key on this platform: check the fingerprint here
+          // No biometric-bound key on this platform: check biometrics here
           final isAuthenticated = await _authenticateWithBiometric(
             reason: reason,
             sensitiveTransaction: true,
@@ -179,13 +180,14 @@ class BiometricAuthService {
             );
           }
         }
-        // On Android this shows the fingerprint prompt: only a recognised
-        // fingerprint can unlock the data key, which is the login check.
+        // On Android and iOS this shows the biometric prompt: only a
+        // recognised face or fingerprint can unlock the data key, which is
+        // the login check.
         await _encryptionService.unlockWithBiometric(username, reason: reason);
       } on BiometricKeyException catch (e) {
         if (e.code == BiometricKeyException.invalidated ||
             e.code == BiometricKeyException.notSetUp) {
-          // Nothing left to unlock with: fingerprint login must be set up again
+          // Nothing left to unlock with: biometric login must be set up again
           await _encryptionService.disableBiometric(username);
           await _databaseService.updateUser(user.copyWith(biometricEnabled: false));
         }

@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:encrypt/encrypt.dart' as encrypt;
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sgpwmobile/services/data_encryption_service.dart';
@@ -72,7 +72,7 @@ class FakeBiometricKeyProtector implements BiometricKeyProtector {
   }
 }
 
-/// Stands in for platforms without a fingerprint-bound key (iOS).
+/// Stands in for platforms without a biometric-bound key.
 class UnsupportedBiometricKeyProtector implements BiometricKeyProtector {
   @override
   Future<bool> isSupported() async => false;
@@ -246,7 +246,7 @@ void main() {
       expect(protector.unwrapCalls, 1);
     });
 
-    test('without a fingerprint-bound key (iOS), fingerprint login uses device storage', () async {
+    test('without a biometric-bound key (other platforms), biometric login uses device storage', () async {
       final service = newService(UnsupportedBiometricKeyProtector());
       await service.unlockWithPassword('alice', 'app-password');
       final cipher = await service.encryptData('pw', 'alice');
@@ -321,6 +321,62 @@ void main() {
       await service.disableBiometric('alice');
       expect(await service.hasBiometricKey('alice'), isFalse);
       expect(protector.keys, isEmpty);
+    });
+  });
+
+  group('PlatformBiometricKeyProtector channel calls', () {
+    const channel = MethodChannel('com.example.sgpwmobile/biometric');
+    final calls = <MethodCall>[];
+
+    setUp(() {
+      calls.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        switch (call.method) {
+          case 'wrapKey':
+            return {'domainState': 'c3RhdGU='};
+          case 'unwrapKey':
+            if ((call.arguments as Map)['domainState'] == 'changed') {
+              throw PlatformException(code: BiometricKeyException.invalidated);
+            }
+            return base64.encode([1, 2, 3]);
+        }
+        return null;
+      });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('wrap sends the key and returns what the platform replied', () async {
+      final wrap = await PlatformBiometricKeyProtector().wrap('alice', [1, 2, 3], reason: 'r');
+      expect(wrap, {'domainState': 'c3RhdGU='});
+      expect(calls.single.method, 'wrapKey');
+      expect(calls.single.arguments, {'username': 'alice', 'data': base64.encode([1, 2, 3]), 'reason': 'r'});
+    });
+
+    test('unwrap passes the whole stored wrap back (iOS domainState, Android iv/ct)', () async {
+      final key = await PlatformBiometricKeyProtector()
+          .unwrap('alice', {'domainState': 'c3RhdGU=', 'iv': 'aXY=', 'ct': 'Y3Q='}, reason: 'r');
+      expect(key, [1, 2, 3]);
+      expect(calls.single.arguments, {
+        'username': 'alice',
+        'reason': 'r',
+        'domainState': 'c3RhdGU=',
+        'iv': 'aXY=',
+        'ct': 'Y3Q=',
+      });
+    });
+
+    test('platform error codes become BiometricKeyException codes', () async {
+      await expectLater(
+        PlatformBiometricKeyProtector().unwrap('alice', {'domainState': 'changed'}, reason: 'r'),
+        throwsA(isA<BiometricKeyException>()
+            .having((e) => e.code, 'code', BiometricKeyException.invalidated)),
+      );
     });
   });
 

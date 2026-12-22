@@ -15,9 +15,11 @@ import '../utils/pbkdf2.dart';
 ///
 /// * the user's app password: AES-256-GCM with a key derived by
 ///   PBKDF2-HMAC-SHA256, see [unlockWithPassword];
-/// * on Android, when fingerprint login is on: an Android Keystore key that
-///   can only be used after a strong fingerprint check, and that Android
-///   deletes when the device's fingerprints change, see [unlockWithBiometric].
+/// * when biometric login is on, by a platform key that only biometrics can
+///   unlock, and that stops working when the enrolled fingerprints or faces
+///   change, see [unlockWithBiometric]: on Android a Keystore key that needs
+///   a strong fingerprint check for every use, on iOS a Keychain item that
+///   only Face ID / Touch ID can read.
 ///
 /// After a successful login the data key is held in memory until [lock].
 /// While a user is locked, [encryptData] and [decryptData] throw
@@ -36,8 +38,8 @@ class DataEncryptionService {
   static const String _passwordWrapPrefix = 'dek_pw_';
   static const String _biometricWrapPrefix = 'dek_bio_';
 
-  /// On platforms without a fingerprint-bound key (iOS), fingerprint login
-  /// keeps the data key here, protected by the device's secure storage only.
+  /// On other platforms (no biometric-bound key), biometric login keeps the
+  /// data key here, protected by the device's secure storage only.
   static const String _deviceKeyPrefix = 'dek_device_';
 
   static const int _currentVersion = 2;
@@ -63,7 +65,7 @@ class DataEncryptionService {
                 accessibility: KeychainAccessibility.first_unlock_this_device,
               ),
             ),
-        _biometric = biometricKeyProtector ?? AndroidBiometricKeyProtector(),
+        _biometric = biometricKeyProtector ?? PlatformBiometricKeyProtector(),
         _pbkdf2Iterations = pbkdf2Iterations;
 
   // ---------------------------------------------------------------------------
@@ -122,12 +124,12 @@ class DataEncryptionService {
     );
   }
 
-  /// Whether this platform binds the data key to the fingerprint (Android).
-  /// Elsewhere fingerprint login keeps the data key in device storage, and
-  /// the caller must check the fingerprint itself.
+  /// Whether this platform binds the data key to biometrics (Android, iOS).
+  /// Elsewhere biometric login keeps the data key in device storage, and
+  /// the caller must check biometrics itself.
   Future<bool> usesBiometricBoundKey() => _biometric.isSupported();
 
-  /// Whether fingerprint login has a wrapped data key for this user.
+  /// Whether biometric login has a wrapped data key for this user.
   Future<bool> hasBiometricKey(String username) async {
     if (await _biometric.isSupported()) {
       return await _storage.read(key: '$_biometricWrapPrefix$username') != null;
@@ -135,9 +137,9 @@ class DataEncryptionService {
     return await _storage.read(key: '$_deviceKeyPrefix$username') != null;
   }
 
-  /// Store the (unlocked) data key for fingerprint login. On Android this
-  /// shows the fingerprint prompt: the key is wrapped by a new Keystore key
-  /// that only a fingerprint can unlock.
+  /// Store the (unlocked) data key for biometric login. On Android and iOS this
+  /// shows the biometric prompt: the key is wrapped by a new Keystore key or Keychain item
+  /// that only biometrics can unlock.
   ///
   /// Throws [BiometricKeyException] if cancelled or not possible.
   Future<void> enableBiometric(String username, {required String reason}) async {
@@ -152,17 +154,17 @@ class DataEncryptionService {
     }
   }
 
-  /// Remove what fingerprint login needs to unlock the data key.
+  /// Remove what biometric login needs to unlock the data key.
   Future<void> disableBiometric(String username) => _deleteBiometricWraps(username);
 
-  /// Unlock the user's data key for fingerprint login.
+  /// Unlock the user's data key for biometric login.
   ///
-  /// On Android this shows the fingerprint prompt itself, and a successful
-  /// unlock is the proof that the user's fingerprint was recognised.
-  /// Elsewhere the caller must have checked the fingerprint first.
+  /// On Android and iOS this shows the biometric prompt itself, and a successful
+  /// unlock is the proof that the user's face or fingerprint was recognised.
+  /// Elsewhere the caller must have checked biometrics first.
   ///
   /// Throws [BiometricKeyException]; code [BiometricKeyException.invalidated]
-  /// means the device's fingerprints changed and the stored wrap was deleted.
+  /// means the enrolled faces or fingerprints changed and the stored wrap was deleted.
   Future<void> unlockWithBiometric(String username, {required String reason}) async {
     if (await _biometric.isSupported()) {
       final wrapJson = await _storage.read(key: '$_biometricWrapPrefix$username');
@@ -257,7 +259,7 @@ class DataEncryptionService {
         await _biometric.delete(username);
       }
     } catch (e) {
-      appLog('[CRYPTO] Could not delete fingerprint key: ${e.runtimeType}');
+      appLog('[CRYPTO] Could not delete biometric key: ${e.runtimeType}');
     }
   }
 
@@ -361,29 +363,29 @@ class DataEncryptionService {
   }
 }
 
-/// Wraps the data key with a key that only a fingerprint can unlock.
+/// Wraps the data key with a key that only biometrics can unlock.
 abstract class BiometricKeyProtector {
-  /// Whether this platform has a fingerprint-bound key.
+  /// Whether this platform has a biometric-bound key.
   Future<bool> isSupported();
 
-  /// Encrypt [key] with a new fingerprint-bound key for [username].
-  /// Shows the fingerprint prompt.
+  /// Encrypt [key] with a new biometric-bound key for [username].
+  /// Shows the biometric prompt.
   Future<Map<String, String>> wrap(String username, List<int> key, {required String reason});
 
-  /// Decrypt a [wrap] made by [wrap]. Shows the fingerprint prompt.
+  /// Decrypt a [wrap] made by [wrap]. Shows the biometric prompt.
   Future<Uint8List> unwrap(String username, Map<String, String> wrap, {required String reason});
 
-  /// Delete the fingerprint-bound key for [username].
+  /// Delete the biometric-bound key for [username].
   Future<void> delete(String username);
 }
 
-/// Android Keystore key that requires a strong fingerprint check for every
-/// use (see MainActivity.kt). Not available on other platforms.
-class AndroidBiometricKeyProtector implements BiometricKeyProtector {
+/// Native biometric-bound key: Android Keystore (MainActivity.kt) or iOS
+/// Keychain with Face ID / Touch ID (AppDelegate.swift).
+class PlatformBiometricKeyProtector implements BiometricKeyProtector {
   static const _channel = MethodChannel('com.example.sgpwmobile/biometric');
 
   @override
-  Future<bool> isSupported() async => !kIsWeb && Platform.isAndroid;
+  Future<bool> isSupported() async => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
   @override
   Future<Map<String, String>> wrap(String username, List<int> key, {required String reason}) async {
@@ -405,8 +407,7 @@ class AndroidBiometricKeyProtector implements BiometricKeyProtector {
     try {
       final data = await _channel.invokeMethod<String>('unwrapKey', {
         'username': username,
-        'iv': wrap['iv'],
-        'ct': wrap['ct'],
+        ...wrap, // Android: iv, ct. iOS: domainState
         'reason': reason,
       });
       if (data == null) throw BiometricKeyException(BiometricKeyException.failed);
@@ -438,8 +439,8 @@ class EncryptionLockedException implements Exception {
   String toString() => 'EncryptionLockedException: data key is locked';
 }
 
-/// Fingerprint key operation failed. [code] is one of the constants below
-/// (the same codes the Android side reports).
+/// Biometric key operation failed. [code] is one of the constants below
+/// (the same codes MainActivity.kt and AppDelegate.swift report).
 class BiometricKeyException implements Exception {
   static const cancelled = 'CANCELLED';
   static const lockout = 'LOCKOUT';
@@ -455,19 +456,19 @@ class BiometricKeyException implements Exception {
   String get userMessage {
     switch (code) {
       case cancelled:
-        return 'Fingerprint check cancelled.';
+        return 'Face ID or fingerprint check cancelled.';
       case lockout:
         return 'Too many attempts. Try again later or log in with your password.';
       case notAvailable:
-        return 'Fingerprint login isn\'t available on this device. Check that a fingerprint is enrolled.';
+        return 'Face ID or fingerprint login isn\'t available on this device. Check that a face or fingerprint is enrolled and a passcode is set.';
       case invalidated:
-        return 'The fingerprints on this device changed, so fingerprint login was turned off. '
-            'Log in with your password and turn fingerprint login on again.';
+        return 'The faces or fingerprints on this device changed, so biometric login was turned off. '
+            'Log in with your password and turn it on again in Account settings.';
       case notSetUp:
-        return 'Fingerprint login needs to be set up again. '
-            'Log in with your password, then turn fingerprint login on in Account settings.';
+        return 'Biometric login needs to be set up again. '
+            'Log in with your password, then turn it on in Account settings.';
       default:
-        return 'Fingerprint login failed. Try again or log in with your password.';
+        return 'Biometric login failed. Try again or log in with your password.';
     }
   }
 

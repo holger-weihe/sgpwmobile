@@ -9,6 +9,7 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FlutterFragmentActivity() {
     private val CHANNEL = "com.example.sgpwmobile/biometric"
@@ -41,22 +42,35 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun authenticateWithBiometric(reason: String, result: MethodChannel.Result) {
         executor = ContextCompat.getMainExecutor(this)
-        
+
+        // A MethodChannel.Result may be completed only once; a second reply
+        // throws IllegalStateException ("Reply already submitted").
+        val replied = AtomicBoolean(false)
+        fun reply(success: Boolean) {
+            if (replied.compareAndSet(false, true)) {
+                result.success(success)
+            }
+        }
+
         // Create biometric prompt callback
         val callback = object : BiometricPrompt.AuthenticationCallback() {
+            // Final outcome: cancelled, lockout after too many attempts, no hardware, etc.
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 super.onAuthenticationError(errorCode, errString)
-                result.success(false)
+                reply(false)
             }
 
+            // Final outcome: recognized
             override fun onAuthenticationSucceeded(authResult: BiometricPrompt.AuthenticationResult) {
                 super.onAuthenticationSucceeded(authResult)
-                result.success(true)
+                reply(true)
             }
 
+            // NOT final: a single unrecognized finger/face. The prompt stays open
+            // so the user can retry; the system reports the end result through
+            // onAuthenticationSucceeded or onAuthenticationError (e.g. lockout).
             override fun onAuthenticationFailed() {
                 super.onAuthenticationFailed()
-                result.success(false)
             }
         }
 

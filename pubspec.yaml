@@ -47,7 +47,6 @@ dependencies:
   pointycastle: ^3.7.0
   image_picker: ^1.0.0
   collection: ^1.19.1
-  webview_flutter: ^4.4.0
 
 dev_dependencies:
   flutter_test:

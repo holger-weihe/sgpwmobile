@@ -487,14 +487,49 @@ class DatabaseService {
     return User.fromMap(result.first);
   }
 
-  /// Get all users
+  /// Get all local users, sorted by username.
+  ///
+  /// Each user has their own database file (`sgpwmobile_<username>.db`), so
+  /// this reads the user record from every such file. Files without a user
+  /// record (e.g. left by a login attempt with an unknown username) are
+  /// skipped.
   Future<List<User>> getAllUsers() async {
-    // Note: This queries ALL user records, which would be across multiple databases
-    // This method should not be used in per-user database architecture
-    throw UnimplementedError(
-      'getAllUsers() is not supported in per-user database architecture. '
-      'Use database queries specific to a single user.'
-    );
+    if (!_migrationChecked) {
+      _migrationChecked = true;
+      await _checkAndMigrateOldDatabase();
+    }
+
+    final directory = Directory(await getDatabasesPath());
+    if (!await directory.exists()) return [];
+
+    final fileNamePattern = RegExp(r'^sgpwmobile_(.+)\.db$');
+    final users = <User>[];
+    await for (final entity in directory.list()) {
+      if (entity is! File) continue;
+      final match = fileNamePattern.firstMatch(basename(entity.path));
+      if (match == null) continue;
+      final username = match.group(1)!;
+
+      // Reuse an open connection; otherwise open read-only just for this read
+      final openDb = _databases[username];
+      Database? db;
+      try {
+        db = openDb ?? await openDatabase(entity.path, readOnly: true);
+        final rows = await db.query(
+          usersTable,
+          where: 'username = ?',
+          whereArgs: [username],
+        );
+        if (rows.isNotEmpty) users.add(User.fromMap(rows.first));
+      } catch (e) {
+        appLog('[DATABASE] ⚠️  Could not read user from ${basename(entity.path)}: $e');
+      } finally {
+        if (openDb == null) await db?.close();
+      }
+    }
+
+    users.sort((a, b) => a.username.compareTo(b.username));
+    return users;
   }
 
   /// Update a user

@@ -641,7 +641,7 @@ extension _VaultPasswords on _AccountPasswordsScreenState {
                   (acc) => acc['Id']?.toString() == accountId?.toString(),
                   orElse: () => {},
                 );
-            if (accountData.isNotEmpty ?? false) {
+            if (accountData.isNotEmpty) {
               appLog('[OFFLINE] Found accountData in accountsSource for accountId=$accountId');
             }
           } catch (e) {

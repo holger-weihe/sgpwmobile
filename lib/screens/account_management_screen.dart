@@ -65,31 +65,36 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
 
   Future<void> _loadUsers() async {
     try {
-      // In per-user database architecture, only load current user's profile
-      final currentUser = await _userAuthService.getUser(widget.currentUsername);
-      
+      var currentUser = await _userAuthService.getUser(widget.currentUsername);
       if (currentUser == null) {
         // User not found in database, create a new user profile
-        final newUser = User(
+        currentUser = User(
           username: widget.currentUsername,
           passwordHash: '',
           biometricEnabled: false,
           createdAt: DateTime.now(),
         );
-        setState(() {
-          _users = [newUser];
-          _currentUser = newUser;
-          _isLoading = false;
-        });
         appLog('[ACCOUNT_MGMT] Created new user profile for ${widget.currentUsername}');
-      } else {
-        setState(() {
-          _users = [currentUser];
-          _currentUser = currentUser;
-          _isLoading = false;
-        });
-        appLog('[ACCOUNT_MGMT] Loaded user profile for ${widget.currentUsername}');
       }
+
+      // All local users, so the list offers "Switch User" for the others.
+      // If listing fails, still show the current user.
+      var users = <User>[];
+      try {
+        users = await _userAuthService.getAllUsers();
+      } catch (e) {
+        appLog('[ACCOUNT_MGMT] Could not list local users: $e');
+      }
+      users.removeWhere((u) => u.username == currentUser!.username);
+      users.insert(0, currentUser);
+
+      if (!mounted) return;
+      setState(() {
+        _users = users;
+        _currentUser = currentUser;
+        _isLoading = false;
+      });
+      appLog('[ACCOUNT_MGMT] Loaded ${users.length} local user(s)');
     } catch (e) {
       setState(() {
         _errorMessage = 'Failed to load user: ${e.toString()}';

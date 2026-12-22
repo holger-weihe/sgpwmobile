@@ -11,6 +11,7 @@ import 'services/avatar_service.dart';
 import 'screens/authentication_screen.dart';
 import 'screens/account_management_screen.dart';
 import 'screens/setup_screen.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 import 'screens/account_passwords_screen.dart';
 import 'screens/request_screen.dart';
@@ -126,6 +127,7 @@ class _AppNavigatorState extends State<AppNavigator> {
     if (config != null) {
       _safeguardService = SafeguardService(
         serverAddress: config.serverAddress,
+        pinnedCertSha256: config.pinnedCertSha256,
         certificateService: _certificateService,
         databaseService: _databaseService,
         dataEncryptionService: _dataEncryptionService,
@@ -135,9 +137,12 @@ class _AppNavigatorState extends State<AppNavigator> {
       // Restore password auth token if it was set
       if (_currentPasswordAuthToken != null && !_currentPasswordAuthToken!.isExpired) {
         _safeguardService.setPasswordAuthToken(_currentPasswordAuthToken);
-        print('[MAIN] Password auth token restored to new SafeguardService instance');
+        appLog('[MAIN] Password auth token restored to new SafeguardService instance');
       }
       
+      // Re-encrypt any cached passwords still using the old username-derived key
+      await _safeguardService.migrateLegacyCachedPasswords();
+
       // Mark SafeguardService as ready BEFORE rebuild
       _safeguardServiceReady = true;
     }
@@ -162,9 +167,9 @@ class _AppNavigatorState extends State<AppNavigator> {
     setState(() {
       _currentPasswordAuthToken = token;
       if (token != null) {
-        print('[MAIN] Password auth token received from SetupScreen (expires: ${token.expiresAt})');
+        appLog('[MAIN] Password auth token received from SetupScreen (expires: ${token.expiresAt})');
       } else {
-        print('[MAIN] Password auth token cleared');
+        appLog('[MAIN] Password auth token cleared');
       }
     });
   }
@@ -173,17 +178,17 @@ class _AppNavigatorState extends State<AppNavigator> {
     // Close database for current user before clearing state
     if (_currentUser != null) {
       _databaseService.closeDatabase(_currentUser!.username);
-      print('[MAIN] Database connection closed for user: ${_currentUser!.username}');
+      appLog('[MAIN] Database connection closed for user: ${_currentUser!.username}');
     }
 
     // Clear authentication tokens to prevent cross-contamination with next user
     _safeguardService.logout();
-    print('[MAIN] Authentication tokens cleared for user: ${_currentUser?.username}');
+    appLog('[MAIN] Authentication tokens cleared for user: ${_currentUser?.username}');
   
     // CRITICAL: Clear stored password auth token so it's not restored for next user
     // Without this, next user gets old user's token
     _currentPasswordAuthToken = null;
-    print('[MAIN] 🔑 Cleared stored password auth token to prevent token reuse');
+    appLog('[MAIN] 🔑 Cleared stored password auth token to prevent token reuse');
 
     setState(() {
       _currentUser = null;
@@ -389,6 +394,7 @@ class _AppNavigatorState extends State<AppNavigator> {
             currentUsername: _currentUser?.username,
             safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
               serverAddress: _configManager.config?.serverAddress ?? '',
+              pinnedCertSha256: _configManager.config?.pinnedCertSha256,
               certificateService: _certificateService,
               databaseService: _databaseService,
               dataEncryptionService: _dataEncryptionService,
@@ -407,6 +413,7 @@ class _AppNavigatorState extends State<AppNavigator> {
             configManager: _configManager,
             safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
               serverAddress: _configManager.config?.serverAddress ?? '',
+              pinnedCertSha256: _configManager.config?.pinnedCertSha256,
               certificateService: _certificateService,
               databaseService: _databaseService,
               dataEncryptionService: _dataEncryptionService,
@@ -425,6 +432,7 @@ class _AppNavigatorState extends State<AppNavigator> {
             configManager: _configManager,
             safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
               serverAddress: _configManager.config?.serverAddress ?? '',
+              pinnedCertSha256: _configManager.config?.pinnedCertSha256,
               certificateService: _certificateService,
               databaseService: _databaseService,
               dataEncryptionService: _dataEncryptionService,

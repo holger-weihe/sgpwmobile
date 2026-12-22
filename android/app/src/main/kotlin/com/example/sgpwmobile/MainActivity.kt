@@ -9,7 +9,6 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executor
-import android.webkit.WebView
 
 class MainActivity : FlutterFragmentActivity() {
     private val CHANNEL = "com.example.sgpwmobile/biometric"
@@ -26,37 +25,6 @@ class MainActivity : FlutterFragmentActivity() {
         
         // Setup biometric method channel
         setupBiometricChannel(flutterEngine)
-        
-        // Setup WebView configuration channel
-        setupWebViewChannel(flutterEngine)
-    }
-    
-    private fun setupWebViewChannel(flutterEngine: FlutterEngine) {
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.sgpwmobile/webview")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "configureSSL" -> {
-                        try {
-                            WebViewSSLManager.enableAutoConfiguration()
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("ERROR", "Failed to configure SSL: ${e.message}", null)
-                        }
-                    }
-                    "injectSSLClient" -> {
-                        try {
-                            WebViewClientInjector.injectSSLClientIntoWebViews(this)
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("ERROR", "Failed to inject SSL client: ${e.message}", null)
-                        }
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-        
-        // Enable SSL configuration on startup
-        WebViewSSLManager.enableAutoConfiguration()
     }
 
     private fun setupBiometricChannel(flutterEngine: FlutterEngine) {

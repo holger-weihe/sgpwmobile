@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 /// Account model for storing fetched accounts in database
 class CachedAccount {
@@ -50,7 +51,7 @@ class CachedAccount {
       try {
         rawData = jsonDecode(rawDataJson) as Map<String, dynamic>;
       } catch (e) {
-        print('Error decoding raw_data: $e');
+        appLog('Error decoding raw_data: $e');
       }
     }
 

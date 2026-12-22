@@ -7,6 +7,7 @@ import '../models/cached_account.dart';
 import '../models/auth_token.dart';
 import '../services/configuration_manager.dart';
 import '../services/safeguard_service.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 import '../services/database_service.dart';
 import '../services/certificate_service.dart';
@@ -51,6 +52,14 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
   final Map<String, dynamic> _folders = {};
   final Map<String, bool> _expandedNodes = {};
   final Map<String, Map<String, dynamic>> _passwordCache = {};
+
+  /// Describe a password-cache entry for debug logs without exposing secrets.
+  static String _redactCacheEntry(Map<String, dynamic>? entry) {
+    if (entry == null) return 'null';
+    return entry
+        .map((k, v) => MapEntry(k, k.toLowerCase() == 'password' ? '<redacted>' : v))
+        .toString();
+  }
   final Map<String, bool> _passwordVisibility =
       {}; // Track which passwords are shown
   final Map<String, Map<String, dynamic>> _accountsById =
@@ -80,8 +89,8 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     super.didUpdateWidget(oldWidget);
     // If user switched, clear all in-memory cached data to prevent cross-contamination
     if (oldWidget.currentUsername != widget.currentUsername) {
-      print('[USER_SWITCH] User changed from ${oldWidget.currentUsername} to ${widget.currentUsername}');
-      print('[USER_SWITCH] Clearing in-memory state...');
+      appLog('[USER_SWITCH] User changed from ${oldWidget.currentUsername} to ${widget.currentUsername}');
+      appLog('[USER_SWITCH] Clearing in-memory state...');
       
       // Clear in-memory state (database clearing happens in _initializeOfflineMode)
       _accountsData = null;
@@ -132,16 +141,16 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
   /// Perform authentication with certificate fallback to password
   /// Returns AuthToken on success, throws exception on failure
   Future<AuthToken> _performAuthenticationWithFallback() async {
-    print('[AUTH_FALLBACK] Starting authentication with fallback logic...');
+    appLog('[AUTH_FALLBACK] Starting authentication with fallback logic...');
     
     // Step 1: Try certificate-based authentication first
     try {
-      print('[AUTH_FALLBACK] Step 1: Attempting certificate-based authentication...');
+      appLog('[AUTH_FALLBACK] Step 1: Attempting certificate-based authentication...');
       final token = await _safeguardService.authenticate();
-      print('[AUTH_FALLBACK] ✅ Certificate-based auth successful');
+      appLog('[AUTH_FALLBACK] ✅ Certificate-based auth successful');
       return token;
     } catch (certError) {
-      print('[AUTH_FALLBACK] ⚠️ Certificate auth failed: $certError');
+      appLog('[AUTH_FALLBACK] ⚠️ Certificate auth failed: $certError');
       
       // Step 2: Try password-based authentication with stored credentials
       final config = widget.configManager.config;
@@ -150,21 +159,21 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           config?.authenticationProviderName != null &&
           config?.authenticationRstsProviderId != null) {
         try {
-          print('[AUTH_FALLBACK] Step 2: Attempting password-based authentication...');
+          appLog('[AUTH_FALLBACK] Step 2: Attempting password-based authentication...');
           final token = await _safeguardService.authenticateWithPassword(
             providerName: config!.authenticationProviderName!,
             rstsProviderId: config.authenticationRstsProviderId!,
             username: config.authenticationUsername!,
             password: config.authenticationPassword!,
           );
-          print('[AUTH_FALLBACK] ✅ Password-based auth successful');
+          appLog('[AUTH_FALLBACK] ✅ Password-based auth successful');
           return token;
         } catch (passError) {
-          print('[AUTH_FALLBACK] ⚠️ Password auth failed: $passError');
+          appLog('[AUTH_FALLBACK] ⚠️ Password auth failed: $passError');
           throw Exception('Both certificate and password auth failed. Certificate: $certError, Password: $passError');
         }
       } else {
-        print('[AUTH_FALLBACK] No stored credentials available for password auth');
+        appLog('[AUTH_FALLBACK] No stored credentials available for password auth');
         throw Exception('Certificate auth failed and no stored credentials for password auth. Certificate error: $certError');
       }
     }
@@ -175,26 +184,26 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
   Future<void> _attemptAutoAuthentication() async {
     if (widget.currentUsername == null) return;
     
-    print('[AUTO_AUTH] Attempting automatic authentication...');
+    appLog('[AUTO_AUTH] Attempting automatic authentication...');
     AuthToken? token;
     
     try {
       token = await _performAuthenticationWithFallback();
     } catch (e) {
-      print('[AUTO_AUTH] ⚠️ All authentication methods failed: $e');
-      print('[AUTO_AUTH] Falling back to offline mode...');
+      appLog('[AUTO_AUTH] ⚠️ All authentication methods failed: $e');
+      appLog('[AUTO_AUTH] Falling back to offline mode...');
     }
     
     // If authentication succeeded using either method
     if (token != null && mounted) {
       // Persist the API token in memory via the service
       _safeguardService.setPasswordAuthToken(token);
-      print('[AUTO_AUTH] ✅ Password auth token persisted in SafeguardService');
+      appLog('[AUTO_AUTH] ✅ Password auth token persisted in SafeguardService');
       
       // Notify parent (main.dart) about the token so it can preserve it
       if (widget.onPasswordAuthToken != null) {
         widget.onPasswordAuthToken!(token);
-        print('[AUTO_AUTH] ✅ Password auth token passed to parent via callback');
+        appLog('[AUTO_AUTH] ✅ Password auth token passed to parent via callback');
       }
       
       setState(() {
@@ -221,14 +230,14 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     // CRITICAL: Clear stale offline data from PREVIOUS user when switching users
     // This prevents loading previous user's cached data (data contamination)
     if (_lastLoadedUsername != null && _lastLoadedUsername != widget.currentUsername) {
-      print('[INIT] User changed: $_lastLoadedUsername → ${widget.currentUsername}, clearing stale cache for OLD user...');
+      appLog('[INIT] User changed: $_lastLoadedUsername → ${widget.currentUsername}, clearing stale cache for OLD user...');
       try {
         // Clear the OLD user's data, not the new user's data!
         await _databaseService.deleteCachedAccountsForUser(_lastLoadedUsername!);
         await _databaseService.deleteAccountTreeForUser(_lastLoadedUsername!);
-        print('[INIT] ✅ Stale cache cleared for OLD user: $_lastLoadedUsername');
+        appLog('[INIT] ✅ Stale cache cleared for OLD user: $_lastLoadedUsername');
       } catch (e) {
-        print('[INIT] ⚠️ Error clearing cache: $e');
+        appLog('[INIT] ⚠️ Error clearing cache: $e');
       }
     }
     // Update tracking to current user for next switch
@@ -243,20 +252,20 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         
         // Load data based on initial mode
         if (_isOfflineMode) {
-          print('[INIT] User preference is offline mode');
+          appLog('[INIT] User preference is offline mode');
           _loadAccountDataOffline();
         } else {
-          print('[INIT] User preference is online mode, attempting auto-auth...');
+          appLog('[INIT] User preference is online mode, attempting auto-auth...');
           // User prefers online mode, attempt automatic authentication
           _attemptAutoAuthentication();
         }
       } else {
-        print('[INIT] No user found, attempting auto-auth as first-time login...');
+        appLog('[INIT] No user found, attempting auto-auth as first-time login...');
         // First time - attempt auto-auth
         _attemptAutoAuthentication();
       }
     } catch (e) {
-      print('Error initializing offline mode: $e');
+      appLog('Error initializing offline mode: $e');
       // On error, fall back to offline
       if (mounted) {
         _loadAccountDataOffline();
@@ -277,31 +286,31 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       final treeNodes = await _databaseService.getAccountTreeForUser(
         widget.currentUsername!,
       );
-      print('[OFFLINE] Loaded ${treeNodes.length} tree nodes from database');
+      appLog('[OFFLINE] Loaded ${treeNodes.length} tree nodes from database');
 
       // Load cached accounts from database
       var cachedAccounts = await _databaseService.getCachedAccountsForUser(
         widget.currentUsername!,
       );
-      print(
+      appLog(
         '[OFFLINE] Loaded ${cachedAccounts.length} cached accounts from database',
       );
       
       // In true offline mode, do NOT attempt API calls
       // API calls should only occur when user explicitly switches to online mode or logs in
       if (cachedAccounts.isEmpty && treeNodes.isEmpty) {
-        print('[OFFLINE] ⚠️ No offline cache initialized (empty tree nodes and no cached accounts)');
+        appLog('[OFFLINE] ⚠️ No offline cache initialized (empty tree nodes and no cached accounts)');
         throw Exception(
           'Offline cache is not yet initialized.\n\nTo use offline mode, first switch to online mode to sync and cache your passwords and account data.',
         );
       }
       
       // Log what we loaded
-      print('[OFFLINE] === LOADED ACCOUNTS DEBUG ===');
+      appLog('[OFFLINE] === LOADED ACCOUNTS DEBUG ===');
       for (final ca in cachedAccounts.take(3)) {
-        print('[OFFLINE] Loaded account: id=${ca.id}, name=${ca.name}, url=${ca.url}, notes=${ca.notes}');
-        print('[OFFLINE] Raw data keys: ${(ca.rawData).keys.toList()}');
-        print('[OFFLINE] Raw data Url: ${ca.rawData['Url'] ?? ca.rawData['URL']}, Raw data Notes: ${ca.rawData['Notes']}');
+        appLog('[OFFLINE] Loaded account: id=${ca.id}, name=${ca.name}, url=${ca.url}, notes=${ca.notes}');
+        appLog('[OFFLINE] Raw data keys: ${(ca.rawData).keys.toList()}');
+        appLog('[OFFLINE] Raw data Url: ${ca.rawData['Url'] ?? ca.rawData['URL']}, Raw data Notes: ${ca.rawData['Notes']}');
       }
 
       // Populate in-memory accounts map from cached accounts
@@ -313,7 +322,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         // CRITICAL: Ensure 'Id' field is set for password cache lookup consistency
         if (!accountData.containsKey('Id')) {
           accountData['Id'] = cachedAccount.id;
-          print('[OFFLINE_LOAD] Set accountData[\'Id\'] = ${cachedAccount.id} (from cachedAccount.id)');
+          appLog('[OFFLINE_LOAD] Set accountData[\'Id\'] = ${cachedAccount.id} (from cachedAccount.id)');
         }
         
         // Ensure URL and Notes fields are present
@@ -325,14 +334,14 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         }
         
         // Log date fields for debugging
-        print('[OFFLINE_LOAD] Account ${cachedAccount.id} dates: CreatedDate=${accountData['CreatedDate']}, ExpirationDate=${accountData['ExpirationDate']}');
+        appLog('[OFFLINE_LOAD] Account ${cachedAccount.id} dates: CreatedDate=${accountData['CreatedDate']}, ExpirationDate=${accountData['ExpirationDate']}');
         
         _accountsById[cachedAccount.id] = accountData;
-        print('[OFFLINE_LOAD] Added account ${cachedAccount.id}: name=${cachedAccount.name}, url=${cachedAccount.url}, notes=${cachedAccount.notes}');
+        appLog('[OFFLINE_LOAD] Added account ${cachedAccount.id}: name=${cachedAccount.name}, url=${cachedAccount.url}, notes=${cachedAccount.notes}');
       }
 
       // Pre-load passwords from database for offline mode
-      print('[OFFLINE] Pre-loading cached passwords from database');
+      appLog('[OFFLINE] Pre-loading cached passwords from database');
       _passwordCache.clear();
       for (final cachedAccount in cachedAccounts) {
         final accountId = cachedAccount.id.toString(); // Ensure string representation
@@ -346,22 +355,22 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         
         if (password != null) {
           if (password.startsWith('ACCOUNT_EXPIRED:')) {
-            print('[OFFLINE] Loaded EXPIRED account for: $accountId - but password is included, caching it');
+            appLog('[OFFLINE] Loaded EXPIRED account for: $accountId - but password is included, caching it');
             _passwordCache[accountId] = {'Password': password};
           } else {
-            print('[OFFLINE] Loaded cached password for account: $accountId');
+            appLog('[OFFLINE] Loaded cached password for account: $accountId');
             _passwordCache[accountId] = {'Password': password};
           }
         } else {
-          print('[OFFLINE] No cached password for account: $accountId');
+          appLog('[OFFLINE] No cached password for account: $accountId');
           _passwordCache[accountId] = {'status': 'offline'};
         }
       }
-      print('[OFFLINE] Pre-loaded ${_passwordCache.length} passwords into cache');
-      print('[OFFLINE] Password cache keys: ${_passwordCache.keys.toList()}');
-      print('[OFFLINE] _accountsById keys: ${_accountsById.keys.toList()}');
+      appLog('[OFFLINE] Pre-loaded ${_passwordCache.length} passwords into cache');
+      appLog('[OFFLINE] Password cache keys: ${_passwordCache.keys.toList()}');
+      appLog('[OFFLINE] _accountsById keys: ${_accountsById.keys.toList()}');
       for (final entry in _passwordCache.entries.take(5)) {
-        print('[OFFLINE] Cache[${entry.key}] = ${entry.value}');
+        appLog('[OFFLINE] Cache[${entry.key}] = ${_redactCacheEntry(entry.value)}');
       }
 
       setState(() {
@@ -370,25 +379,25 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         _expandedNodes.clear();
         _expandedNodes['root'] = true;
 
-        print('[OFFLINE_DB_DUMP] ====== COMPLETE DATABASE STATE ======');
-        print('[OFFLINE_DB_DUMP] Total nodes loaded: ${treeNodes.length}');
+        appLog('[OFFLINE_DB_DUMP] ====== COMPLETE DATABASE STATE ======');
+        appLog('[OFFLINE_DB_DUMP] Total nodes loaded: ${treeNodes.length}');
         if (treeNodes.isNotEmpty) {
-          print('[OFFLINE_DB_DUMP] -- ALL NODES --');
+          appLog('[OFFLINE_DB_DUMP] -- ALL NODES --');
           for (int i = 0; i < treeNodes.length; i++) {
             final node = treeNodes[i];
             final type = node.isFolder ? 'FOLDER' : 'ACCOUNT';
             final parentStr = node.parentId != null ? ', parent=${node.parentId}' : ', parent=null';
             final acctStr = node.accountId != null ? ', account=${node.accountId}' : '';
-            print('[OFFLINE_DB_DUMP] [$i] $type: id=${node.id}, name="${node.name}"$parentStr$acctStr, depth=${node.depth}, sequenceOrder=${node.sequenceOrder}');
+            appLog('[OFFLINE_DB_DUMP] [$i] $type: id=${node.id}, name="${node.name}"$parentStr$acctStr, depth=${node.depth}, sequenceOrder=${node.sequenceOrder}');
           }
         } else {
-          print('[OFFLINE_DB_DUMP] ⚠️ NO NODES LOADED FROM DATABASE!');
+          appLog('[OFFLINE_DB_DUMP] ⚠️ NO NODES LOADED FROM DATABASE!');
         }
-        print('[OFFLINE_DB_DUMP] ====== END DATABASE DUMP ======');
+        appLog('[OFFLINE_DB_DUMP] ====== END DATABASE DUMP ======');
 
         // Build tree structure from AccountTree nodes
         _buildTreeFromNodes(treeNodes);
-        print('[OFFLINE] Built ${_folders.length} folders from tree nodes');
+        appLog('[OFFLINE] Built ${_folders.length} folders from tree nodes');
         _isLoading = false;
       });
     } catch (e) {
@@ -402,13 +411,13 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
   /// Build tree structure from database nodes
   void _buildTreeFromNodes(List<AccountTree> nodes, {Map<String, String> freshAccountNames = const {}}) {
     _folders.clear();
-    print('[TREE_BUILD] === BUILDING TREE WITH ${nodes.length} NODES ===');
+    appLog('[TREE_BUILD] === BUILDING TREE WITH ${nodes.length} NODES ===');
     
     // Log all nodes being loaded from database (for debugging folder structure)
     for (final node in nodes) {
       final nodeType = node.isFolder ? 'FOLDER' : 'ACCOUNT';
       final acctId = node.accountId != null ? ', accountId=${node.accountId}' : '';
-      print('[TREE_BUILD] [DB_NODE] $nodeType: id=${node.id}, name=${node.name}, parentId=${node.parentId}$acctId');
+      appLog('[TREE_BUILD] [DB_NODE] $nodeType: id=${node.id}, name=${node.name}, parentId=${node.parentId}$acctId');
     }
     
     for (final node in nodes) {
@@ -417,7 +426,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       if (node.accountId != null) {
         final freshName = freshAccountNames[node.accountId.toString()];
         if (freshName != null) {
-          print('[TREE_BUILD] Using fresh name for account ${node.accountId}: $displayName -> $freshName');
+          appLog('[TREE_BUILD] Using fresh name for account ${node.accountId}: $displayName -> $freshName');
           displayName = freshName;
         }
       }
@@ -426,9 +435,9 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       var mergedAccountData = Map<String, dynamic>.from(node.accountData ?? {});
       if (node.accountId != null && _accountsById.containsKey(node.accountId!)) {
         final cachedData = _accountsById[node.accountId]!;
-        print('[TREE_BUILD] BEFORE MERGE - Node ${node.accountId}: accountData.keys=${mergedAccountData.keys.toList()}, cachedData.keys=${cachedData.keys.toList()}');
-        print('[TREE_BUILD]   accountData has Url=${mergedAccountData['Url']}, Notes=${mergedAccountData['Notes']}');
-        print('[TREE_BUILD]   cachedData has Url=${cachedData['Url']}, Notes=${cachedData['Notes']}');
+        appLog('[TREE_BUILD] BEFORE MERGE - Node ${node.accountId}: accountData.keys=${mergedAccountData.keys.toList()}, cachedData.keys=${cachedData.keys.toList()}');
+        appLog('[TREE_BUILD]   accountData has Url=${mergedAccountData['Url']}, Notes=${mergedAccountData['Notes']}');
+        appLog('[TREE_BUILD]   cachedData has Url=${cachedData['Url']}, Notes=${cachedData['Notes']}');
         
         // Merge cached data, but don't override existing node data
         for (final entry in cachedData.entries) {
@@ -437,7 +446,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           }
         }
         
-        print('[TREE_BUILD] AFTER MERGE - Node ${node.accountId}: keys=${mergedAccountData.keys.toList()}, Url=${mergedAccountData['Url']}, Notes=${mergedAccountData['Notes']}');
+        appLog('[TREE_BUILD] AFTER MERGE - Node ${node.accountId}: keys=${mergedAccountData.keys.toList()}, Url=${mergedAccountData['Url']}, Notes=${mergedAccountData['Notes']}');
       }
       
       _folders[node.id.toString()] = {
@@ -451,16 +460,16 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       };
       
       if (!node.isFolder && node.accountId != null) {
-        print('[TREE_BUILD] Stored account node: id=${node.id}, accountId=${node.accountId}, url=${mergedAccountData['Url']}, notes=${mergedAccountData['Notes']}');
+        appLog('[TREE_BUILD] Stored account node: id=${node.id}, accountId=${node.accountId}, url=${mergedAccountData['Url']}, notes=${mergedAccountData['Notes']}');
       }
     }
     
     // Debug: Print the entire offline data map
-    print('[OFFLINE_DEBUG] Built _folders map with ${_folders.length} nodes:');
+    appLog('[OFFLINE_DEBUG] Built _folders map with ${_folders.length} nodes:');
     for (final entry in _folders.entries) {
       final node = entry.value;
       final accountData = node['accountData'] as Map;
-      print('[OFFLINE_DEBUG]   Node ID=${entry.key}: name=${node['name']}, isFolder=${node['isFolder']}, accountId=${node['accountId']}, Url=${accountData['Url']}, Notes=${accountData['Notes']}');
+      appLog('[OFFLINE_DEBUG]   Node ID=${entry.key}: name=${node['name']}, isFolder=${node['isFolder']}, accountId=${node['accountId']}, Url=${accountData['Url']}, Notes=${accountData['Notes']}');
     }
     
     // CRITICAL: Add any accounts from _accountsById that aren't in the tree (offline display)
@@ -475,7 +484,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     for (final entry in _accountsById.entries) {
       final accountId = entry.key;
       if (!accountIdsInTree.contains(accountId)) {
-        print('[TREE_BUILD] Adding account not in tree: id=$accountId, name=${entry.value['Name']}');
+        appLog('[TREE_BUILD] Adding account not in tree: id=$accountId, name=${entry.value['Name']}');
         
         // Find root folder to attach this account
         String? rootFolderId;
@@ -495,7 +504,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
             'id': nextNodeId.toString(),
             'accountData': entry.value,
           };
-          print('[TREE_BUILD] ✓ Added missing account to offline tree: $accountId');
+          appLog('[TREE_BUILD] ✓ Added missing account to offline tree: $accountId');
           nextNodeId++;
         }
       }
@@ -515,9 +524,9 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       try {
         // CRITICAL: Fetch and cache all passwords BEFORE going offline
         // This ensures all passwords are available in offline mode
-        print('[MODE_SWITCH] 🔒 Fetching all passwords before switching to offline mode...');
+        appLog('[MODE_SWITCH] 🔒 Fetching all passwords before switching to offline mode...');
         await _fetchAllPasswordsEagerly();
-        print('[MODE_SWITCH] ✅ Password caching complete');
+        appLog('[MODE_SWITCH] ✅ Password caching complete');
         
         // NOW set offline mode after password fetch completes
         setState(() {
@@ -538,10 +547,10 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         if (treeNodes.isEmpty) {
           // No offline data - if we have fresh online data, use it; otherwise sync from server
           if (freshAccountsData != null) {
-            print('[OFFLINE] No cached offline data but have fresh online data - persisting it now');
+            appLog('[OFFLINE] No cached offline data but have fresh online data - persisting it now');
             await _syncToOfflineMode(freshAccountsData, freshAccountsById);
           } else {
-            print('[OFFLINE] No offline data and no fresh online data - running full sync workflow');
+            appLog('[OFFLINE] No offline data and no fresh online data - running full sync workflow');
             await _syncToOfflineMode();
           }
           return;
@@ -551,26 +560,26 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         final cachedAccounts = await _databaseService.getCachedAccountsForUser(
           widget.currentUsername!,
         );
-        print(
+        appLog(
           '[OFFLINE] Loaded ${cachedAccounts.length} cached accounts from database',
         );
         
         // Log what we loaded from the database BEFORE merging with fresh data
         for (final ca in cachedAccounts) {
           final rawName = ca.rawData['Name'] ?? 'N/A';
-          print('[OFFLINE] [DB_LOAD] id=${ca.id}, cachedName=${ca.name}, rawDataName=$rawName, url=${ca.url}, notes=${ca.notes}');
+          appLog('[OFFLINE] [DB_LOAD] id=${ca.id}, cachedName=${ca.name}, rawDataName=$rawName, url=${ca.url}, notes=${ca.notes}');
         }
 
         // Build a map of fresh account data from online data if available
         final freshAccountData = <String, Map<String, dynamic>>{};
         if (freshAccountsData != null && freshAccountsData.accounts.isNotEmpty) {
-          print('[OFFLINE] Building fresh account data map from online data');
+          appLog('[OFFLINE] Building fresh account data map from online data');
           for (final account in freshAccountsData.accounts) {
             if (account is Map<String, dynamic>) {
               final id = account['Id']?.toString();
               if (id != null) {
                 freshAccountData[id] = Map<String, dynamic>.from(account);
-                print('[OFFLINE] Fresh data for ID $id: Name=${account['Name']}, Url=${account['Url']}, Notes=${account['Notes']}');
+                appLog('[OFFLINE] Fresh data for ID $id: Name=${account['Name']}, Url=${account['Url']}, Notes=${account['Notes']}');
               }
             }
           }
@@ -585,7 +594,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           // CRITICAL: Ensure 'Id' field is set for cache lookups
           if (!accountData.containsKey('Id')) {
             accountData['Id'] = accountId;
-            print('[OFFLINE] Set accountData[\'Id\'] = $accountId (from cachedAccount.id)');
+            appLog('[OFFLINE] Set accountData[\'Id\'] = $accountId (from cachedAccount.id)');
           }
           
           // PRIORITY 1: Get fresh data from online session if available
@@ -594,43 +603,43 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
             // Restore Name, URL and Notes from fresh online data
             if (freshData['Name'] != null) {
               accountData['Name'] = freshData['Name'];
-              print('[OFFLINE] Restored Name from fresh data: $accountId -> ${freshData['Name']}');
+              appLog('[OFFLINE] Restored Name from fresh data: $accountId -> ${freshData['Name']}');
             }
             if (freshData['Url'] != null) {
               accountData['Url'] = freshData['Url'];
-              print('[OFFLINE] Restored Url from fresh data: $accountId -> ${freshData['Url']}');
+              appLog('[OFFLINE] Restored Url from fresh data: $accountId -> ${freshData['Url']}');
             }
             if (freshData['Notes'] != null) {
               accountData['Notes'] = freshData['Notes'];
-              print('[OFFLINE] Restored Notes from fresh data: $accountId -> ${freshData['Notes']}');
+              appLog('[OFFLINE] Restored Notes from fresh data: $accountId -> ${freshData['Notes']}');
             }
           }
           
           // PRIORITY 2: Ensure fields are present from explicit CachedAccount properties (fallback)
           if (cachedAccount.url != null && (accountData['Url'] == null || accountData['Url'] == '')) {
             accountData['Url'] = cachedAccount.url;
-            print('[OFFLINE] Added Url from CachedAccount: ${cachedAccount.id} -> ${cachedAccount.url}');
+            appLog('[OFFLINE] Added Url from CachedAccount: ${cachedAccount.id} -> ${cachedAccount.url}');
           }
           if (cachedAccount.notes != null && (accountData['Notes'] == null || accountData['Notes'] == '')) {
             accountData['Notes'] = cachedAccount.notes;
-            print('[OFFLINE] Added Notes from CachedAccount: ${cachedAccount.id} -> ${cachedAccount.notes}');
+            appLog('[OFFLINE] Added Notes from CachedAccount: ${cachedAccount.id} -> ${cachedAccount.notes}');
           }
           
           _accountsById[cachedAccount.id] = accountData;
-          print(
+          appLog(
             '[OFFLINE] Cached account: id=${cachedAccount.id}, name=${accountData['Name'] ?? cachedAccount.name}, url=${accountData['Url']}, notes=${accountData['Notes']}',
           );
         }
 
         // Pre-load cached passwords from database for offline mode
-        print('[OFFLINE] Loading cached passwords from database...');
-        print('[OFFLINE] Using username: ${widget.currentUsername}');
+        appLog('[OFFLINE] Loading cached passwords from database...');
+        appLog('[OFFLINE] Using username: ${widget.currentUsername}');
         _passwordCache.clear();
         for (final cachedAccount in cachedAccounts) {
           final accountId = cachedAccount.id.toString(); // ← Ensure string representation
           
           // Try to retrieve cached password (already decrypted by service)
-          print('[OFFLINE] Attempting to load password for accountId=$accountId (type=${cachedAccount.id.runtimeType}), username=${widget.currentUsername}');
+          appLog('[OFFLINE] Attempting to load password for accountId=$accountId (type=${cachedAccount.id.runtimeType}), username=${widget.currentUsername}');
           final password = await _safeguardService.getCachedPassword(
             accountId: accountId,
             usernameParam: widget.currentUsername,
@@ -638,17 +647,17 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           );
           
           if (password != null && password.isNotEmpty) {
-            print('[OFFLINE] ✅ SUCCESS: Loaded cached password for account: $accountId (length=${password.length})');
+            appLog('[OFFLINE] ✅ SUCCESS: Loaded cached password for account: $accountId (length=${password.length})');
             _passwordCache[accountId] = {'Password': password};
           } else {
-            print('[OFFLINE] ❌ FAILED: No cached password found for account: $accountId (null=${password == null}, empty=${password?.isEmpty})');
+            appLog('[OFFLINE] ❌ FAILED: No cached password found for account: $accountId (null=${password == null}, empty=${password?.isEmpty})');
             // Mark as offline - indicates we don't have a cached password
             _passwordCache[accountId] = {'status': 'offline'};
           }
         }
-        print('[OFFLINE] Pre-loaded offline mode: ${_passwordCache.length} accounts processed, ${_passwordCache.values.where((v) => v.containsKey("Password")).length} with passwords'); 
-        print('[OFFLINE] Password cache keys: ${_passwordCache.keys.toList()}');
-        print('[OFFLINE] Password cache status: ${_passwordCache.entries.map((e) => "${e.key}:${e.value.keys.toList()}").toList()}');
+        appLog('[OFFLINE] Pre-loaded offline mode: ${_passwordCache.length} accounts processed, ${_passwordCache.values.where((v) => v.containsKey("Password")).length} with passwords'); 
+        appLog('[OFFLINE] Password cache keys: ${_passwordCache.keys.toList()}');
+        appLog('[OFFLINE] Password cache status: ${_passwordCache.entries.map((e) => "${e.key}:${e.value.keys.toList()}").toList()}');
 
         // DIAGNOSTIC: Dump database state before switching to offline
         if (_safeguardService.databaseService != null && widget.currentUsername != null) {
@@ -683,7 +692,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         // CRITICAL: Persist the freshly merged account data back to the database
         // This ensures that when the user logs out and logs back in, they get the latest data
         if (widget.currentUsername != null && _accountsById.isNotEmpty) {
-          print('[OFFLINE] === PERSISTING MERGED FRESH DATA BACK TO DATABASE ===');
+          appLog('[OFFLINE] === PERSISTING MERGED FRESH DATA BACK TO DATABASE ===');
           final mergedCachedAccounts = <CachedAccount>[];
           for (final entry in _accountsById.entries) {
             final accountId = entry.key.toString();
@@ -708,13 +717,13 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
             );
             mergedCachedAccounts.add(merged);
             final notesPreview = notes != null ? (notes.length > 50 ? '${notes.substring(0, 50)}...' : notes) : "null";
-            print('[OFFLINE] [PERSIST] Merged account: id=$accountId, name=$name, url=$url, notes=$notesPreview, createdDate=$createdDate, expirationDate=$expirationDate');
+            appLog('[OFFLINE] [PERSIST] Merged account: id=$accountId, name=$name, url=$url, notes=$notesPreview, createdDate=$createdDate, expirationDate=$expirationDate');
           }
           
           // Update database with the merged fresh data
           await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
           await _databaseService.insertCachedAccounts(mergedCachedAccounts);
-          print('[OFFLINE] [PERSIST] ✅ Updated database with ${mergedCachedAccounts.length} merged fresh accounts');
+          appLog('[OFFLINE] [PERSIST] ✅ Updated database with ${mergedCachedAccounts.length} merged fresh accounts');
         }
 
         if (mounted) {
@@ -754,7 +763,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       });
 
       try {
-        print('[MODE_SWITCH] Attempting to load account data online...');
+        appLog('[MODE_SWITCH] Attempting to load account data online...');
         
         // Try to load account data first  
         // If we get an error, try to re-authenticate and load again
@@ -762,10 +771,10 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         
         try {
           accountsData = await _safeguardService.getAccountsData();
-          print('[MODE_SWITCH] ✓ Successfully loaded account data with existing token');
+          appLog('[MODE_SWITCH] ✓ Successfully loaded account data with existing token');
         } catch (loadError) {
-          print('[MODE_SWITCH] First load attempt failed: $loadError');
-          print('[MODE_SWITCH] Attempting to re-authenticate with fallback...');
+          appLog('[MODE_SWITCH] First load attempt failed: $loadError');
+          appLog('[MODE_SWITCH] Attempting to re-authenticate with fallback...');
           
           try {
             final token = await _performAuthenticationWithFallback();
@@ -774,12 +783,12 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
             if (widget.onPasswordAuthToken != null) {
               widget.onPasswordAuthToken!(token);
             }
-            print('[MODE_SWITCH] ✓ Re-authenticated successfully');
+            appLog('[MODE_SWITCH] ✓ Re-authenticated successfully');
             
             accountsData = await _safeguardService.getAccountsData();
-            print('[MODE_SWITCH] ✓ Successfully loaded account data after re-auth');
+            appLog('[MODE_SWITCH] ✓ Successfully loaded account data after re-auth');
           } catch (authError) {
-            print('[MODE_SWITCH] ✗ Re-authentication failed: $authError');
+            appLog('[MODE_SWITCH] ✗ Re-authentication failed: $authError');
             rethrow;
           }
         }
@@ -804,41 +813,41 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           // Only proceed with password fetching if there are accounts
           if (accountsData.accounts.isNotEmpty) {
             // Eagerly fetch all passwords after setting state
-            print('[MODE_SWITCH] Waiting for all passwords to be fetched and cached...');
+            appLog('[MODE_SWITCH] Waiting for all passwords to be fetched and cached...');
             await _fetchAllPasswordsEagerly();
-            print('[MODE_SWITCH] All passwords fetched and cached, online mode ready');
+            appLog('[MODE_SWITCH] All passwords fetched and cached, online mode ready');
           } else {
-            print('[MODE_SWITCH] ℹ️  No accounts in online vault - online mode ready with empty account list');
+            appLog('[MODE_SWITCH] ℹ️  No accounts in online vault - online mode ready with empty account list');
           }
           
           // CRITICAL: Persist accounts to database for offline access
-          print('[MODE_SWITCH] Persisting all accounts to database for offline access...');
+          appLog('[MODE_SWITCH] Persisting all accounts to database for offline access...');
           if (widget.currentUsername != null) {
             // IMPORTANT: Clear ALL offline data first (tree + accounts + passwords)
             // This ensures complete replacement of offline data with online data
-            print('[MODE_SWITCH] 🗑️  Clearing all existing offline data for ${widget.currentUsername}...');
+            appLog('[MODE_SWITCH] 🗑️  Clearing all existing offline data for ${widget.currentUsername}...');
             try {
               await _databaseService.deleteAccountTreeForUser(widget.currentUsername!);
-              print('[MODE_SWITCH] ✓ Deleted tree nodes for user');
+              appLog('[MODE_SWITCH] ✓ Deleted tree nodes for user');
               await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
-              print('[MODE_SWITCH] ✓ Deleted cached accounts for user');
+              appLog('[MODE_SWITCH] ✓ Deleted cached accounts for user');
               await _databaseService.deleteCachedPasswordsForUser(widget.currentUsername!);
-              print('[MODE_SWITCH] ✓ Deleted cached passwords for user');
+              appLog('[MODE_SWITCH] ✓ Deleted cached passwords for user');
             } catch (e) {
-              print('[MODE_SWITCH] ⚠️  Error clearing offline data: $e');
+              appLog('[MODE_SWITCH] ⚠️  Error clearing offline data: $e');
             }
             
             // Build and persist fresh tree and account structure from online data
             // This replaces the cleared offline data with current online data
-            print('[MODE_SWITCH] 🔄 Rebuilding offline tree and account structure from online data...');
+            appLog('[MODE_SWITCH] 🔄 Rebuilding offline tree and account structure from online data...');
             try {
               await _convertAndPersistAccountTree(accountsData);
-              print('[MODE_SWITCH] ✅ Successfully rebuilt and persisted offline tree structure from online data');
+              appLog('[MODE_SWITCH] ✅ Successfully rebuilt and persisted offline tree structure from online data');
             } catch (e) {
-              print('[MODE_SWITCH] ⚠️  Error persisting tree structure: $e');
+              appLog('[MODE_SWITCH] ⚠️  Error persisting tree structure: $e');
             }
           } else {
-            print('[MODE_SWITCH] ℹ️  No user specified, skipping offline persistence');
+            appLog('[MODE_SWITCH] ℹ️  No user specified, skipping offline persistence');
           }
         }
 
@@ -883,21 +892,21 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       final browserAuthService = BrowserAuthService();
       final browserAuth = await browserAuthService.getSavedAuthData();
       if (browserAuth != null && browserAuth.isValid && !browserAuth.isExpired) {
-        print('[PREREQ] Browser auth available: ${browserAuth.method}');
+        appLog('[PREREQ] Browser auth available: ${browserAuth.method}');
         
         // If we have an rSTS token, that's sufficient (no certificates needed)
         if (browserAuth.method == 'webview_rsts_token' && browserAuth.token != null && browserAuth.token!.isNotEmpty) {
-          print('[PREREQ] ✅ rSTS token available - no certificates needed');
+          appLog('[PREREQ] ✅ rSTS token available - no certificates needed');
           return true;
         }
         
         // If it's just a WebView session marker, we need certificates as fallback
         if (browserAuth.method == 'webview_session') {
-          print('[PREREQ] ⚠️ WebView session detected - checking if certificates available as fallback');
+          appLog('[PREREQ] ⚠️ WebView session detected - checking if certificates available as fallback');
           final cert = await _certificateService.getCertificate();
           final key = await _certificateService.getPrivateKey();
           if (cert == null || cert.isEmpty || key == null || key.isEmpty) {
-            print('[PREREQ] ✗ WebView session alone insufficient - need certificates');
+            appLog('[PREREQ] ✗ WebView session alone insufficient - need certificates');
             return false;
           }
         }
@@ -913,7 +922,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           key != null &&
           key.isNotEmpty;
     } catch (e) {
-      print('Error checking prerequisites: $e');
+      appLog('Error checking prerequisites: $e');
       return false;
     }
   }
@@ -940,7 +949,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
   /// Authenticate to Safeguard API using browser auth (OAuth2 rSTS token), certificates, or password
   Future<bool> _authenticateToSafeguardAPI() async {
     try {
-      print('[AUTH] Attempting authentication...');
+      appLog('[AUTH] Attempting authentication...');
       // Try certificate auth first, then fall back to password auth if available
       final token = await _performAuthenticationWithFallback();
       // Persist token so it can be used for subsequent API calls
@@ -949,10 +958,10 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       if (widget.onPasswordAuthToken != null) {
         widget.onPasswordAuthToken!(token);
       }
-      print('[AUTH] ✓ Authentication successful');
+      appLog('[AUTH] ✓ Authentication successful');
       return true;
     } catch (e) {
-      print('[AUTH] ✗ Authentication failed: $e');
+      appLog('[AUTH] ✗ Authentication failed: $e');
       
       // Provide specific guidance based on error
       final errorMsg = e.toString();
@@ -1039,25 +1048,25 @@ Please upload your certificates:
         
         final cachedAccounts = cachedAccountsMap.values.toList();
         
-        print('[CACHE_PERSIST] === PERSISTING ${cachedAccounts.length} ACCOUNTS TO DATABASE (${allAccountIds.length} unique IDs) ===');
+        appLog('[CACHE_PERSIST] === PERSISTING ${cachedAccounts.length} ACCOUNTS TO DATABASE (${allAccountIds.length} unique IDs) ===');
         
         // Log what we're about to persist
         for (final ca in cachedAccounts) {
           final rawName = ca.rawData['Name'] ?? 'N/A';
-          print('[CACHE_PERSIST] Caching account: id=${ca.id}, name=${ca.name}, rawDataName=$rawName, url=${ca.url}, notes=${ca.notes}');
+          appLog('[CACHE_PERSIST] Caching account: id=${ca.id}, name=${ca.name}, rawDataName=$rawName, url=${ca.url}, notes=${ca.notes}');
         }
         
         // Delete old cached accounts first to prevent duplicates
         await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
         await _databaseService.insertCachedAccounts(cachedAccounts);
-        print('[CACHE_PERSIST] ✅ Persisted ${cachedAccounts.length} accounts to database');
+        appLog('[CACHE_PERSIST] ✅ Persisted ${cachedAccounts.length} accounts to database');
       }
 
       // Convert API response to AccountTree nodes and persist
       await _convertAndPersistAccountTree(accountsData);
       return true;
     } catch (e) {
-      print('Error loading and persisting account data: $e');
+      appLog('Error loading and persisting account data: $e');
       setState(() {
         _errorMessage = 'Failed to load accounts: $e';
       });
@@ -1084,24 +1093,24 @@ Please upload your certificates:
           if (accountId.isNotEmpty) {
             accountDetailsMap[accountId] = account;
             final name = account['Name'] ?? account['AccountName'] ?? 'Unknown';
-            print('[TREE] Added account to map: key=$accountId, name=$name');
+            appLog('[TREE] Added account to map: key=$accountId, name=$name');
           }
         }
       }
-      print('[TREE] Built account details map with ${accountDetailsMap.length} accounts: keys=${accountDetailsMap.keys.toList()}');
+      appLog('[TREE] Built account details map with ${accountDetailsMap.length} accounts: keys=${accountDetailsMap.keys.toList()}');
 
       // Convert tree data to AccountTree nodes
       if (accountsData.treeData?.containsKey('tree') ?? false) {
         final tree = accountsData.treeData!['tree'] as List;
-        print('[TREE_CONVERT] === RAW TREE DATA FROM API ===');
-        print('[TREE_CONVERT] Tree has ${tree.length} root nodes');
+        appLog('[TREE_CONVERT] === RAW TREE DATA FROM API ===');
+        appLog('[TREE_CONVERT] Tree has ${tree.length} root nodes');
         
         // Log RAW JSON structure for debugging
         try {
           final treeJson = jsonEncode(tree);
-          print('[TREE_CONVERT] RAW JSON: $treeJson');
+          appLog('[TREE_CONVERT] RAW JSON: $treeJson');
         } catch (e) {
-          print('[TREE_CONVERT] Could not encode tree to JSON: $e');
+          appLog('[TREE_CONVERT] Could not encode tree to JSON: $e');
         }
         
         // Log the entire tree structure for debugging
@@ -1112,7 +1121,7 @@ Please upload your certificates:
           final hasId = node.containsKey('Id');
           final hasChildren = (node['children'] as List?)?.isNotEmpty ?? false;
           final hasChildrenList = node.containsKey('children') ? (node['children'] as List?)?.length ?? 0 : 0;
-          print('[TREE_CONVERT] $indent- $name (keys=${node.keys.toList()}, folderId=$hasFolder, folderName=$hasFolderName, Id=$hasId, children=$hasChildrenList)');
+          appLog('[TREE_CONVERT] $indent- $name (keys=${node.keys.toList()}, folderId=$hasFolder, folderName=$hasFolderName, Id=$hasId, children=$hasChildrenList)');
           
           if (hasChildren) {
             final children = node['children'] as List;
@@ -1171,7 +1180,7 @@ Please upload your certificates:
             if (name.isEmpty) name = 'Unnamed Account';
           }
 
-          print(
+          appLog(
             '[DEBUG] processNode: nodeKeys=${node.keys.toList()}, isFolder=$isFolder, name="$name", children.count=${(node['children'] as List?)?.length ?? 0}',
           );
 
@@ -1189,19 +1198,19 @@ Please upload your certificates:
                   '',
                 );
 
-          print('[TREE] Account ID extraction for "$name": raw ID=${node['Id']}, lowercase id=${node['id']}, enterpriseAccountId=${node['enterpriseAccountId']}, parsed value=$accountIdValue');
+          appLog('[TREE] Account ID extraction for "$name": raw ID=${node['Id']}, lowercase id=${node['id']}, enterpriseAccountId=${node['enterpriseAccountId']}, parsed value=$accountIdValue');
 
           // For account nodes, look up full account details and store for offline access
           Map<String, dynamic>? accountDataMap;
           if (!isFolder && accountIdValue != null) {
             final accountIdStr = accountIdValue.toString();
-            print('[TREE] Looking up account ID: $accountIdStr in map with keys: ${accountDetailsMap.keys.toList()}');
+            appLog('[TREE] Looking up account ID: $accountIdStr in map with keys: ${accountDetailsMap.keys.toList()}');
             // First try to get from the accounts details map
             if (accountDetailsMap.containsKey(accountIdStr)) {
               accountDataMap = Map<String, dynamic>.from(accountDetailsMap[accountIdStr]!);
-              print('[TREE] ✓ Found account details for ID $accountIdStr: Name=${accountDataMap['Name']}, AccountName=${accountDataMap['AccountName']}');
+              appLog('[TREE] ✓ Found account details for ID $accountIdStr: Name=${accountDataMap['Name']}, AccountName=${accountDataMap['AccountName']}');
             } else {
-              print('[TREE] ✗ Account ID $accountIdStr NOT found in accountDetailsMap!');
+              appLog('[TREE] ✗ Account ID $accountIdStr NOT found in accountDetailsMap!');
               // If not found in details map, create from tree node (fallback)
               accountDataMap = <String, dynamic>{
                 'Name': node['Name'] ?? name,
@@ -1255,14 +1264,14 @@ Please upload your certificates:
           .where((node) => !node.isFolder && node.accountId != null)
           .map((node) => node.accountId)
           .toSet();
-      print('[TREE] Accounts in tree structure: $accountIdsInTree');
+      appLog('[TREE] Accounts in tree structure: $accountIdsInTree');
       
       for (final account in accountsData.accounts) {
         if (account is Map<String, dynamic>) {
           final accountId = (account['Id'] ?? account['id'] ?? '').toString();
           if (accountId.isNotEmpty && !accountIdsInTree.contains(accountId)) {
             // This account is not in the tree - add it as a child of the root folder
-            print('[TREE] Adding account not in tree: id=$accountId, name=${account['Name']}');
+            appLog('[TREE] Adding account not in tree: id=$accountId, name=${account['Name']}');
             
             // Find root folder node (the Unternehmens-Vault or main folder)
             int? rootFolderId;
@@ -1287,7 +1296,7 @@ Please upload your certificates:
                 sequenceOrder: (accountTreeNodes.length + 1),
               );
               accountTreeNodes.add(accountNode);
-              print('[TREE] ✓ Added missing account node: ${accountNode.name}');
+              appLog('[TREE] ✓ Added missing account node: ${accountNode.name}');
             }
           }
         }
@@ -1318,9 +1327,9 @@ Please upload your certificates:
               rawData: accountData,
             );
             cachedAccountsList.add(cachedAccount);
-            print('[TREE_PERSIST] Adding account to CachedAccounts: id=$accountId, name=$name, url=$url, notes=$notes');
+            appLog('[TREE_PERSIST] Adding account to CachedAccounts: id=$accountId, name=$name, url=$url, notes=$notes');
           } catch (e) {
-            print('[TREE_PERSIST] ⚠️ Error creating CachedAccount from tree node: $e');
+            appLog('[TREE_PERSIST] ⚠️ Error creating CachedAccount from tree node: $e');
           }
         }
       }
@@ -1329,16 +1338,16 @@ Please upload your certificates:
       if (cachedAccountsList.isNotEmpty) {
         await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
         await _databaseService.insertCachedAccounts(cachedAccountsList);
-        print('[TREE_PERSIST] ✅ Persisted ${cachedAccountsList.length} accounts to CachedAccounts table');
+        appLog('[TREE_PERSIST] ✅ Persisted ${cachedAccountsList.length} accounts to CachedAccounts table');
       }
       
       // Log all nodes being persisted (for debugging folder structure)
-      print('[TREE_PERSIST] === PERSISTING ${accountTreeNodes.length} TREE NODES ===');
+      appLog('[TREE_PERSIST] === PERSISTING ${accountTreeNodes.length} TREE NODES ===');
       for (final node in accountTreeNodes) {
         if (node.isFolder) {
-          print('[TREE_PERSIST]   FOLDER: id=${node.id}, name=${node.name}, parentId=${node.parentId}');
+          appLog('[TREE_PERSIST]   FOLDER: id=${node.id}, name=${node.name}, parentId=${node.parentId}');
         } else {
-          print('[TREE_PERSIST]   ACCOUNT: id=${node.id}, name=${node.name}, accountId=${node.accountId}, parentId=${node.parentId}');
+          appLog('[TREE_PERSIST]   ACCOUNT: id=${node.id}, name=${node.name}, accountId=${node.accountId}, parentId=${node.parentId}');
         }
       }
       
@@ -1348,9 +1357,9 @@ Please upload your certificates:
         await _databaseService.insertAccountTreeNodes(accountTreeNodes);
       }
 
-      print('[TREE_PERSIST] ✅ Successfully persisted ${accountTreeNodes.length} tree nodes (${accountTreeNodes.where((n) => n.isFolder).length} folders, ${accountTreeNodes.where((n) => !n.isFolder).length} accounts) + ${cachedAccountsList.length} cached accounts');
+      appLog('[TREE_PERSIST] ✅ Successfully persisted ${accountTreeNodes.length} tree nodes (${accountTreeNodes.where((n) => n.isFolder).length} folders, ${accountTreeNodes.where((n) => !n.isFolder).length} accounts) + ${cachedAccountsList.length} cached accounts');
     } catch (e) {
-      print('Error converting and persisting tree: $e');
+      appLog('Error converting and persisting tree: $e');
       rethrow;
     }
   }
@@ -1400,7 +1409,7 @@ Please upload your certificates:
           throw Exception('Failed to load account data from server');
         }
       } else {
-        print('[SYNC_OFFLINE] Using fresh online data, skipping authentication');
+        appLog('[SYNC_OFFLINE] Using fresh online data, skipping authentication');
         // Set the fresh data as our working data
         _accountsData = freshData;
         if (freshAccountsById != null) {
@@ -1409,7 +1418,7 @@ Please upload your certificates:
         }
         
         // CRITICAL: Persist fresh online data to database for offline access
-        print('[SYNC_OFFLINE] Persisting fresh online data to database...');
+        appLog('[SYNC_OFFLINE] Persisting fresh online data to database...');
         if (_accountsData != null && widget.currentUsername != null) {
           // Persist cached accounts - collect from both flat list AND tree structure
           final allAccountIds = <String>{};
@@ -1442,11 +1451,11 @@ Please upload your certificates:
           
           await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
           await _databaseService.insertCachedAccounts(cachedAccounts);
-          print('[SYNC_OFFLINE] ✅ Persisted ${cachedAccounts.length} accounts (${allAccountIds.length} unique IDs)');
+          appLog('[SYNC_OFFLINE] ✅ Persisted ${cachedAccounts.length} accounts (${allAccountIds.length} unique IDs)');
           
           // Persist account tree
           await _convertAndPersistAccountTree(_accountsData!);
-          print('[SYNC_OFFLINE] ✅ Persisted account tree');
+          appLog('[SYNC_OFFLINE] ✅ Persisted account tree');
         }
       }
 
@@ -1475,7 +1484,7 @@ Please upload your certificates:
         );
       }
     } catch (e) {
-      print('Error in sync to offline mode: $e');
+      appLog('Error in sync to offline mode: $e');
       if (mounted) {
         setState(() {
           _errorMessage = 'Sync failed: $e';
@@ -1547,19 +1556,19 @@ Please upload your certificates:
         final cachedAccounts = cachedAccountsMap.values.toList();
         
         // Log what we're caching
-        print('[ACCOUNTS] === CACHING DEBUG (Total: ${cachedAccounts.length}) ===');
+        appLog('[ACCOUNTS] === CACHING DEBUG (Total: ${cachedAccounts.length}) ===');
         for (final ca in cachedAccounts.take(5)) {
-          print('[ACCOUNTS] Caching account: id=${ca.id}, name=${ca.name}, url=${ca.url}, notes=${ca.notes}');
+          appLog('[ACCOUNTS] Caching account: id=${ca.id}, name=${ca.name}, url=${ca.url}, notes=${ca.notes}');
         }
         
         // Delete old cached accounts first to prevent duplicates
         await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
         await _databaseService.insertCachedAccounts(cachedAccounts);
-        print('[ACCOUNTS] Saved ${cachedAccounts.length} accounts to database (${allAccountIds.length} unique IDs)');
+        appLog('[ACCOUNTS] Saved ${cachedAccounts.length} accounts to database (${allAccountIds.length} unique IDs)');
       }
 
       // Also persist tree structure for offline use
-      print('[DEBUG] _loadAccountData: Persisting tree to database...');
+      appLog('[DEBUG] _loadAccountData: Persisting tree to database...');
       await _convertAndPersistAccountTree(accountsData);
 
       setState(() {
@@ -1586,7 +1595,7 @@ Please upload your certificates:
         final id = (account['Id'] ?? account['id'] ?? '').toString();
         if (id.isNotEmpty) {
           _accountsById[id] = account;
-          print(
+          appLog(
             '[ACCOUNTS] Mapped account: id=$id, name=${account['Name'] ?? account['name']}',
           );
         }
@@ -1599,7 +1608,7 @@ Please upload your certificates:
       _collectAccountsFromTreeForAccountMap(treeData!['tree'] as List);
     }
     
-    print('[ACCOUNTS] Built [${_accountsById.length}] accounts in memory map');
+    appLog('[ACCOUNTS] Built [${_accountsById.length}] accounts in memory map');
   }
 
   /// Collect accounts from tree structure and add to _accountsById map
@@ -1614,7 +1623,7 @@ Please upload your certificates:
         final accountId = (node['Id'] ?? node['id'] ?? node['AccountId'])?.toString();
         if (accountId != null && !_accountsById.containsKey(accountId)) {
           // This account is in tree but not in flat list - add it
-          print('[TREE_MAP] Adding tree-only account: id=$accountId, name=${node['Name']}');
+          appLog('[TREE_MAP] Adding tree-only account: id=$accountId, name=${node['Name']}');
           _accountsById[accountId] = node;
         }
       }
@@ -1800,19 +1809,19 @@ Please upload your certificates:
     if (_accountsData == null || _isOfflineMode) return;
     
     _isFetchingAllPasswords = true; // ← LOCK: Prevent concurrent caching
-    print('[FETCH_ALL] 🔒 LOCK ACQUIRED: Preventing concurrent password fetches');
+    appLog('[FETCH_ALL] 🔒 LOCK ACQUIRED: Preventing concurrent password fetches');
     
     try {
-      print('[FETCH_ALL] === START (BATCH MODE WITH EXPLICIT FLUSH & CLEANUP) ===');
+      appLog('[FETCH_ALL] === START (BATCH MODE WITH EXPLICIT FLUSH & CLEANUP) ===');
       
       // CLEANUP: Delete old cached passwords for this user to avoid stale data
       if (_safeguardService.databaseService != null && widget.currentUsername != null) {
-        print('[FETCH_ALL] 🧹 Cleaning up old cached passwords for username=${widget.currentUsername}...');
+        appLog('[FETCH_ALL] 🧹 Cleaning up old cached passwords for username=${widget.currentUsername}...');
         try {
           await _safeguardService.databaseService!.deleteCachedPasswordsForUser(widget.currentUsername!);
-          print('[FETCH_ALL] ✅ Cleaned up old passwords');
+          appLog('[FETCH_ALL] ✅ Cleaned up old passwords');
         } catch (e) {
-          print('[FETCH_ALL] ⚠️ Could not clean up old passwords: $e');
+          appLog('[FETCH_ALL] ⚠️ Could not clean up old passwords: $e');
         }
       }
       
@@ -1832,23 +1841,23 @@ Please upload your certificates:
         _collectAccountsFromTree(_accountsData!.treeData!['tree'] as List, collectedAccounts);
       }
       
-      print('[FETCH_ALL] Collected ${collectedAccounts.length} total unique accounts');
+      appLog('[FETCH_ALL] Collected ${collectedAccounts.length} total unique accounts');
       
       final accountsToCache = <String>[];
       final passwordsToCache = <String, String>{};
       final accountNames = <String, String>{};
       
       // PHASE 1: Fetch all passwords first WITHOUT database caching
-      print('[FETCH_ALL] === PHASE 1: Fetching all passwords from API ===');
+      appLog('[FETCH_ALL] === PHASE 1: Fetching all passwords from API ===');
       int totalToFetch = 0;
       for (final MapEntry(key: id, value: account) in collectedAccounts.entries) {
         if (!(account['HasPassword'] ?? false)) {
-          print('[FETCH_ALL] Skipping $id: no password flag');
+          appLog('[FETCH_ALL] Skipping $id: no password flag');
           continue;
         }
         totalToFetch++;
         
-        print('[FETCH_ALL] 🌐 Fetching password for account $id from API...');
+        appLog('[FETCH_ALL] 🌐 Fetching password for account $id from API...');
         _passwordCache[id] = {'status': 'loading'};
         try {
           final pwd = await _safeguardService.getAccountPassword(_accountsData!.endpoint, id);
@@ -1858,32 +1867,32 @@ Please upload your certificates:
               accountsToCache.add(id);
               passwordsToCache[id] = val;
               accountNames[id] = account['Name']?.toString() ?? 'Unknown';
-              print('[FETCH_ALL] ✅ Fetched password for $id (length=${val.length})');
+              appLog('[FETCH_ALL] ✅ Fetched password for $id (length=${val.length})');
             } else {
-              print('[FETCH_ALL] ⚠️ Empty password for $id');
+              appLog('[FETCH_ALL] ⚠️ Empty password for $id');
             }
           } else {
-            print('[FETCH_ALL] ❌ No password data for $id');
+            appLog('[FETCH_ALL] ❌ No password data for $id');
           }
         } catch (e) {
-          print('[FETCH_ALL] 💥 Error fetching $id: $e');
+          appLog('[FETCH_ALL] 💥 Error fetching $id: $e');
           if (mounted) setState(() { _passwordCache[id] = {'error': e.toString()}; });
         }
       }
       
-      print('[FETCH_ALL] === PHASE 1 COMPLETE: Fetched ${accountsToCache.length}/$totalToFetch passwords ===');
+      appLog('[FETCH_ALL] === PHASE 1 COMPLETE: Fetched ${accountsToCache.length}/$totalToFetch passwords ===');
       
       if (accountsToCache.isEmpty) {
-        print('[FETCH_ALL] ⚠️ No passwords to cache, returning early');
+        appLog('[FETCH_ALL] ⚠️ No passwords to cache, returning early');
         return;
       }
       
       // PHASE 2: Cache ALL passwords sequentially with LONG delays to ensure SQLite commits
-      print('[FETCH_ALL] === PHASE 2: Sequential caching to database with extended commit delays ===');
+      appLog('[FETCH_ALL] === PHASE 2: Sequential caching to database with extended commit delays ===');
       int s = 0, f = 0;
       for (final id in accountsToCache) {
         try {
-          print('[FETCH_ALL] 💾 [$s+1/${accountsToCache.length}] Caching $id...');
+          appLog('[FETCH_ALL] 💾 [$s+1/${accountsToCache.length}] Caching $id...');
           final cacheStartTime = DateTime.now();
           
           // Get the account details for expiration dates
@@ -1901,48 +1910,48 @@ Please upload your certificates:
             accountExpirationDate: accountExpirationDate,
             accountCreatedDate: accountCreatedDate,
           );
-          print('[FETCH_ALL] ⏳ Cache complete for $id (${DateTime.now().difference(cacheStartTime).inMilliseconds}ms), flushing...');
+          appLog('[FETCH_ALL] ⏳ Cache complete for $id (${DateTime.now().difference(cacheStartTime).inMilliseconds}ms), flushing...');
           // CRITICAL: Wait 1500ms to allow SQLite to fully commit to persistent storage
           await Future.delayed(const Duration(milliseconds: 1500));
-          print('[FETCH_ALL] ✓ Flush complete for $id');
+          appLog('[FETCH_ALL] ✓ Flush complete for $id');
           
           // Update memory cache with actual password
-          print('[FETCH_ALL] 🔄 [BEFORE setState] _passwordCache[$id] = ${_passwordCache[id]}');
-          print('[FETCH_ALL] 🔄 [UPDATING] Setting password for $id to length=${passwordsToCache[id]!.length}');
+          appLog('[FETCH_ALL] 🔄 [BEFORE setState] _passwordCache[$id] = ${_redactCacheEntry(_passwordCache[id])}');
+          appLog('[FETCH_ALL] 🔄 [UPDATING] Setting password for $id to length=${passwordsToCache[id]!.length}');
           
           if (mounted) {
             setState(() { 
               _passwordCache[id] = {'Password': passwordsToCache[id]!};
-              print('[FETCH_ALL] 🔄 [AFTER setState] _passwordCache[$id] = ${_passwordCache[id]}');
+              appLog('[FETCH_ALL] 🔄 [AFTER setState] _passwordCache[$id] = ${_redactCacheEntry(_passwordCache[id])}');
             });
           } else {
-            print('[FETCH_ALL] ⚠️ [NOT MOUNTED] Cannot update cache for $id');
+            appLog('[FETCH_ALL] ⚠️ [NOT MOUNTED] Cannot update cache for $id');
           }
           
           // Verify the memory cache was actually updated
-          print('[FETCH_ALL] 🔍 [VERIFY] _passwordCache[$id].keys = ${_passwordCache[id]?.keys.toList()}');
+          appLog('[FETCH_ALL] 🔍 [VERIFY] _passwordCache[$id].keys = ${_passwordCache[id]?.keys.toList()}');
           
           s++;
-          print('[FETCH_ALL] ✅ [$s] $id SUCCESS');
+          appLog('[FETCH_ALL] ✅ [$s] $id SUCCESS');
         } catch (e) {
-          print('[FETCH_ALL] ❌ Caching failed for $id: $e');
+          appLog('[FETCH_ALL] ❌ Caching failed for $id: $e');
           f++;
         }
       }
       
-      print('[FETCH_ALL] === END: $s stored, $f failed ===');
+      appLog('[FETCH_ALL] === END: $s stored, $f failed ===');
       
       // DIAGNOSTIC: Dump database state after caching complete
       if (_safeguardService.databaseService != null && widget.currentUsername != null) {
         // Wait extra time to ensure all SQLite commits are persisted to disk
-        print('[FETCH_ALL] ⏳ Waiting 2000ms for SQLite to fully flush to disk...');
+        appLog('[FETCH_ALL] ⏳ Waiting 2000ms for SQLite to fully flush to disk...');
         await Future.delayed(const Duration(milliseconds: 2000));
-        print('[FETCH_ALL] ✓ Proceeding to diagnostic dump');
+        appLog('[FETCH_ALL] ✓ Proceeding to diagnostic dump');
         await _safeguardService.databaseService!.diagnosticDump(widget.currentUsername!);
       }
     } finally {
       _isFetchingAllPasswords = false; // ← LOCK RELEASED
-      print('[FETCH_ALL] 🔓 LOCK RELEASED: Concurrent caching now allowed');
+      appLog('[FETCH_ALL] 🔓 LOCK RELEASED: Concurrent caching now allowed');
     }
   }
   
@@ -1982,7 +1991,7 @@ Please upload your certificates:
         final accountId = (node['Id'] ?? node['id'] ?? node['AccountId'])?.toString();
         if (accountId != null && !processedIds.contains(accountId)) {
           // This account is in tree but not in flat list - create CachedAccount from tree node
-          print('[TREE_CACHE] Found tree-only account: id=$accountId, name=${node['Name']}');
+          appLog('[TREE_CACHE] Found tree-only account: id=$accountId, name=${node['Name']}');
           try {
             final ca = CachedAccount.fromApiData(
               node,
@@ -1991,9 +2000,9 @@ Please upload your certificates:
             );
             cachedAccountsMap[ca.id] = ca;
             processedIds.add(accountId);
-            print('[TREE_CACHE] ✓ Created CachedAccount for tree-only account: ${ca.name}');
+            appLog('[TREE_CACHE] ✓ Created CachedAccount for tree-only account: ${ca.name}');
           } catch (e) {
-            print('[TREE_CACHE] ✗ Failed to create CachedAccount from tree node: $e');
+            appLog('[TREE_CACHE] ✗ Failed to create CachedAccount from tree node: $e');
           }
         }
       }
@@ -2011,77 +2020,77 @@ Please upload your certificates:
   }
 
   Future<void> _fetchPasswordIfNeeded(Map<String, dynamic> account) async {
-    print('[FETCH_PWD] === START _fetchPasswordIfNeeded ===');
+    appLog('[FETCH_PWD] === START _fetchPasswordIfNeeded ===');
     
     // Use 'Id' (uppercase) as that's what the API returns
     final accountId = account['Id']?.toString();
-    print('[FETCH_PWD] Extracted accountId: $accountId, account.keys=${account.keys.toList()}');
+    appLog('[FETCH_PWD] Extracted accountId: $accountId, account.keys=${account.keys.toList()}');
     
     if (accountId == null) {
-      print('[FETCH_PWD] ERROR: Cannot fetch password - no Id found in account: ${account.keys}');
+      appLog('[FETCH_PWD] ERROR: Cannot fetch password - no Id found in account: ${account.keys}');
       return;
     }
 
-    print('[FETCH_PWD] Checking password for account ID: $accountId');
+    appLog('[FETCH_PWD] Checking password for account ID: $accountId');
 
     // Check if already cached or fetching
     if (_passwordCache.containsKey(accountId)) {
-      print('[FETCH_PWD] Already in cache, skipping: $accountId');
+      appLog('[FETCH_PWD] Already in cache, skipping: $accountId');
       return;
     }
     
     // In offline mode, passwords should already be pre-loaded or unavailable
     // Don't attempt to fetch - cache is pre-populated during offline mode switch
     if (_isOfflineMode) {
-      print('[FETCH_PWD] In offline mode, passwords already pre-loaded from database');
-      print('[FETCH_PWD] Skipping fetch: _isOfflineMode=true');
+      appLog('[FETCH_PWD] In offline mode, passwords already pre-loaded from database');
+      appLog('[FETCH_PWD] Skipping fetch: _isOfflineMode=true');
       return;
     }
     
-    print('[FETCH_PWD] mounted=$mounted');
+    appLog('[FETCH_PWD] mounted=$mounted');
     if (!mounted) {
-      print('[FETCH_PWD] Not mounted, skipping');
+      appLog('[FETCH_PWD] Not mounted, skipping');
       return;
     }
 
     // Mark as fetching to prevent duplicate requests
-    print('[FETCH_PWD] Setting loading status for $accountId');
+    appLog('[FETCH_PWD] Setting loading status for $accountId');
     _passwordCache[accountId] = {'status': 'loading'};
-    print('[FETCH_PWD] Cache state after setting loading: ${_passwordCache[accountId]}');
+    appLog('[FETCH_PWD] Cache state after setting loading: ${_redactCacheEntry(_passwordCache[accountId])}');
 
     try {
       final hasPassword = account['HasPassword'] ?? false;
-      print('[FETCH_PWD] Account $accountId HasPassword: $hasPassword');
-      print('[FETCH_PWD] _accountsData=${_accountsData != null ? "SET" : "NULL"}');
+      appLog('[FETCH_PWD] Account $accountId HasPassword: $hasPassword');
+      appLog('[FETCH_PWD] _accountsData=${_accountsData != null ? "SET" : "NULL"}');
 
       // Fetch passwords only in ONLINE mode
       if (hasPassword && _accountsData != null) {
-        print('[FETCH_PWD] Starting async password fetch for account: $accountId from online endpoint');
+        appLog('[FETCH_PWD] Starting async password fetch for account: $accountId from online endpoint');
         final password = await _safeguardService.getAccountPassword(
           _accountsData!.endpoint,
           accountId,
         );
         
-        print('[FETCH_PWD] Password fetch completed, password=${password != null ? "RECEIVED" : "NULL"}');
-        print('[FETCH_PWD] mounted=$mounted before setState');
+        appLog('[FETCH_PWD] Password fetch completed, password=${password != null ? "RECEIVED" : "NULL"}');
+        appLog('[FETCH_PWD] mounted=$mounted before setState');
 
         if (mounted) {
           if (password != null) {
-            print('[FETCH_PWD] Password fetched successfully for: $accountId, type=${password.runtimeType}');
-            print('[FETCH_PWD] Calling setState with password');
+            appLog('[FETCH_PWD] Password fetched successfully for: $accountId, type=${password.runtimeType}');
+            appLog('[FETCH_PWD] Calling setState with password');
             
             // Extract password value
             final passwordValue = password is String ? password : (password['Password'] ?? '');
-            print('[FETCH_PWD] Extracted passwordValue for $accountId: length=${passwordValue.length}, isString=${password is String}');
+            appLog('[FETCH_PWD] Extracted passwordValue for $accountId: length=${passwordValue.length}, isString=${password is String}');
             
             // Only cache if we have a non-empty password
             if (passwordValue.isNotEmpty) {
               // 🔒 CRITICAL: Skip caching if bulk fetch is in progress to avoid database lock
               if (_isFetchingAllPasswords) {
-                print('[FETCH_PWD] ⏭️  SKIP cache for $accountId: Bulk password fetch in progress (lock held)');
+                appLog('[FETCH_PWD] ⏭️  SKIP cache for $accountId: Bulk password fetch in progress (lock held)');
                 if (mounted) setState(() { _passwordCache[accountId] = password; });
               } else {
-                print('[FETCH_PWD] ⏳ Caching password to database for $accountId...');
+                appLog('[FETCH_PWD] ⏳ Caching password to database for $accountId...');
                 try {
                   // Get account expiration dates
                   final expirationDateStr = account['ExpirationDate'] as String?;
@@ -2098,37 +2107,37 @@ Please upload your certificates:
                     accountExpirationDate: accountExpirationDate,
                     accountCreatedDate: accountCreatedDate,
                   );
-                  print('[FETCH_PWD] ✅ Database write complete for $accountId');
+                  appLog('[FETCH_PWD] ✅ Database write complete for $accountId');
                 } catch (e) {
-                  print('[FETCH_PWD] ❌ ERROR caching password for $accountId: $e');
+                  appLog('[FETCH_PWD] ❌ ERROR caching password for $accountId: $e');
                 }
               }
             } else {
-              print('[FETCH_PWD] ⚠️  Skipping cache: password value is empty for $accountId');
+              appLog('[FETCH_PWD] ⚠️  Skipping cache: password value is empty for $accountId');
             }
             
             if (mounted) {
               setState(() {
                 _passwordCache[accountId] = password;
-                print('[FETCH_PWD] After setState, cache[accountId]=${_passwordCache[accountId]}');
+                appLog('[FETCH_PWD] After setState, cache[accountId]=${_redactCacheEntry(_passwordCache[accountId])}');
               });
             }
           } else {
-            print('[FETCH_PWD] ERROR: Password response was null for: $accountId');
+            appLog('[FETCH_PWD] ERROR: Password response was null for: $accountId');
             setState(() {
               _passwordCache[accountId] = {'error': 'Password was null'};
             });
           }
         } else {
-          print('[FETCH_PWD] ERROR: Not mounted when trying to setState');
+          appLog('[FETCH_PWD] ERROR: Not mounted when trying to setState');
         }
       } else {
-        print('[FETCH_PWD] Skipping fetch: hasPassword=$hasPassword, _accountsData=${_accountsData != null}');
+        appLog('[FETCH_PWD] Skipping fetch: hasPassword=$hasPassword, _accountsData=${_accountsData != null}');
         // Mark as unavailable
         _passwordCache[accountId] = {'unavailable': true};
       }
     } catch (e) {
-      print('[FETCH_PWD] Exception during fetch: $e');
+      appLog('[FETCH_PWD] Exception during fetch: $e');
       if (mounted) {
         setState(() {
           _passwordCache[accountId] = {'error': e.toString()};
@@ -2136,7 +2145,7 @@ Please upload your certificates:
       }
     }
     
-    print('[FETCH_PWD] === END _fetchPasswordIfNeeded ===');
+    appLog('[FETCH_PWD] === END _fetchPasswordIfNeeded ===');
   }
 
   /// Get account by enterprise account ID (works with both int and string IDs)
@@ -2166,7 +2175,7 @@ Please upload your certificates:
         }
       }
         } catch (e) {
-      print('[DEBUG] Error searching accounts: $e');
+      appLog('[DEBUG] Error searching accounts: $e');
     }
     
     return null;
@@ -2179,7 +2188,7 @@ Please upload your certificates:
     final accountsSource = _accountsData;
     
     if (accountsSource == null) {
-      print('[TREE] No accounts source available (both online and cached are null)');
+      appLog('[TREE] No accounts source available (both online and cached are null)');
       return [];
     }
 
@@ -2188,11 +2197,11 @@ Please upload your certificates:
       try {
         final tree = accountsSource.treeData?['tree'];
         if (tree is List && tree.isNotEmpty) {
-          print('[TREE] Found tree with ${tree.length} root node(s)');
+          appLog('[TREE] Found tree with ${tree.length} root node(s)');
           for (var i = 0; i < tree.length; i++) {
             final node = tree[i];
             if (node is Map<String, dynamic>) {
-              print(
+              appLog(
                 '[TREE] Root node $i: folderName=${node['folderName']}, children=${(node['children'] as List?)?.length ?? 0}',
               );
             }
@@ -2205,18 +2214,18 @@ Please upload your certificates:
             return <String, dynamic>{};
           }).toList();
         } else {
-          print('[TREE] Tree is not a list or is empty: ${tree.runtimeType}');
+          appLog('[TREE] Tree is not a list or is empty: ${tree.runtimeType}');
         }
       } catch (e) {
-        print('[TREE] Error building tree structure: $e');
+        appLog('[TREE] Error building tree structure: $e');
       }
     } else {
-      print('[TREE] No tree preference available - building fallback tree from accounts list');
+      appLog('[TREE] No tree preference available - building fallback tree from accounts list');
     }
 
     // Fallback: If no tree data or tree is empty, build a simple tree from flat accounts list
     if (accountsSource.accounts.isNotEmpty) {
-      print('[TREE] Building fallback tree with ${accountsSource.accounts.length} accounts under root folder');
+      appLog('[TREE] Building fallback tree with ${accountsSource.accounts.length} accounts under root folder');
       final rootFolder = {
         'folderName': accountsSource.folderName,
         'folderId': 'root',
@@ -2235,7 +2244,7 @@ Please upload your certificates:
       return [rootFolder];
     }
 
-    print('[TREE] No tree data and no accounts available');
+    appLog('[TREE] No tree data and no accounts available');
     return [];
   }
 
@@ -2265,7 +2274,7 @@ Please upload your certificates:
   /// Returns a list of root tree nodes from persisted data
   List<Map<String, dynamic>> _buildOfflineTreeStructure() {
     if (_folders.isEmpty) {
-      print('[OFFLINE TREE] No folders data available');
+      appLog('[OFFLINE TREE] No folders data available');
       return [];
     }
 
@@ -2281,10 +2290,10 @@ Please upload your certificates:
         }
       }
 
-      print('[OFFLINE TREE] Found ${rootNodes.length} root node(s)');
+      appLog('[OFFLINE TREE] Found ${rootNodes.length} root node(s)');
       return rootNodes;
     } catch (e) {
-      print('[OFFLINE TREE] Error building offline tree: $e');
+      appLog('[OFFLINE TREE] Error building offline tree: $e');
     }
     return [];
   }
@@ -2324,15 +2333,15 @@ Please upload your certificates:
       folderName = node['isFolder'] == true ? 'Unnamed Folder' : 'Unnamed Item';
     }
 
-    print(
+    appLog(
       '[DEBUG] _buildOfflineTreeNode: id=$nodeId, rawName=$rawName, folderName="$folderName", isFolder=${node['isFolder']}, nodeKeys=${node.keys.toList()}',
     );
     
     // Debug: Print the actual node data for account nodes
     if (node['isFolder'] != true) {
-      print('[OFFLINE_DEBUG] Account node data: $node');
+      appLog('[OFFLINE_DEBUG] Account node data: $node');
       if (node['accountData'] != null) {
-        print('[OFFLINE_DEBUG] AccountData content: ${node['accountData']}');
+        appLog('[OFFLINE_DEBUG] AccountData content: ${node['accountData']}');
       }
     }
 
@@ -2362,7 +2371,7 @@ Please upload your certificates:
       Map<String, dynamic>? accountData;
       String? accountId = node['accountId'];  // May be null from database
       
-      print('[OFFLINE_DEBUG] Processing account node: accountId from DB=$accountId, nodeId=$nodeId');
+      appLog('[OFFLINE_DEBUG] Processing account node: accountId from DB=$accountId, nodeId=$nodeId');
       
       // FIRST: Extract the actual account ID from node's accountData if not already set - try multiple key variations
       if (accountId == null && node['accountData'] != null && (node['accountData'] as Map).isNotEmpty) {
@@ -2371,28 +2380,28 @@ Please upload your certificates:
                     nodeAccountData['id']?.toString() ??
                     nodeAccountData['EnterpriseAccountId']?.toString() ??
                     nodeAccountData['enterpriseAccountId']?.toString();
-        print('[OFFLINE] Extracted accountId from node accountData: $accountId (tried Id, id, EnterpriseAccountId, enterpriseAccountId)');
+        appLog('[OFFLINE] Extracted accountId from node accountData: $accountId (tried Id, id, EnterpriseAccountId, enterpriseAccountId)');
       }
       
       // PRIORITY 1: Try _accountsById map FIRST (populated from cached accounts with real names)
       if (accountId != null) {
         final idStr = accountId.toString();
-        print('[OFFLINE] Looking up in _accountsById for key: "$idStr"');
-        print('[OFFLINE] _accountsById keys available: ${_accountsById.keys.toList()}');
+        appLog('[OFFLINE] Looking up in _accountsById for key: "$idStr"');
+        appLog('[OFFLINE] _accountsById keys available: ${_accountsById.keys.toList()}');
         if (_accountsById.containsKey(idStr)) {
           accountData = _accountsById[idStr];
-          print('[OFFLINE] ✓ FOUND in _accountsById for id=$idStr: name=${accountData?['Name']}, url=${accountData?['Url']}, notes=${accountData?['Notes']}');
+          appLog('[OFFLINE] ✓ FOUND in _accountsById for id=$idStr: name=${accountData?['Name']}, url=${accountData?['Url']}, notes=${accountData?['Notes']}');
         } else {
-          print('[OFFLINE] ✗ NOT FOUND in _accountsById: id=$idStr');
+          appLog('[OFFLINE] ✗ NOT FOUND in _accountsById: id=$idStr');
         }
       } else {
-        print('[OFFLINE] accountId is null, cannot lookup in _accountsById');
+        appLog('[OFFLINE] accountId is null, cannot lookup in _accountsById');
       }
       
       // PRIORITY 2: Fall back to accountData in the node itself (may have generic names)
       if (accountData == null && node['accountData'] != null && (node['accountData'] as Map).isNotEmpty) {
         accountData = node['accountData'] as Map<String, dynamic>;
-        print('[OFFLINE] Fallback: Using accountData from node (from merged _accountsById data): url=${accountData['Url']}, notes=${accountData['Notes']}');
+        appLog('[OFFLINE] Fallback: Using accountData from node (from merged _accountsById data): url=${accountData['Url']}, notes=${accountData['Notes']}');
       }
       
       // Third try current accounts data (online or cached)
@@ -2407,13 +2416,13 @@ Please upload your certificates:
                   orElse: () => {},
                 );
             if (accountData.isNotEmpty ?? false) {
-              print('[OFFLINE] Found accountData in accountsSource for accountId=$accountId');
+              appLog('[OFFLINE] Found accountData in accountsSource for accountId=$accountId');
             }
           } catch (e) {
             accountData = null;
           }
         } else {
-          print('[OFFLINE] No accountsSource available (_accountsData is null)');
+          appLog('[OFFLINE] No accountsSource available (_accountsData is null)');
         }
       }
       
@@ -2431,11 +2440,11 @@ Please upload your certificates:
         // Include date fields for proper expiration display
         result['CreatedDate'] = accountData['CreatedDate'];
         result['ExpirationDate'] = accountData['ExpirationDate'];
-        print('[OFFLINE] ✓ Populated account result for $accountId:');
-        print('[OFFLINE]   Name=${result['Name']}, AccountName=${result['AccountName']}');
-        print('[OFFLINE]   Url=${result['Url']}, Notes=${result['Notes']}');
-        print('[OFFLINE]   HasPassword=${result['HasPassword']}');
-        print('[OFFLINE]   CreatedDate=${result['CreatedDate']}, ExpirationDate=${result['ExpirationDate']}');
+        appLog('[OFFLINE] ✓ Populated account result for $accountId:');
+        appLog('[OFFLINE]   Name=${result['Name']}, AccountName=${result['AccountName']}');
+        appLog('[OFFLINE]   Url=${result['Url']}, Notes=${result['Notes']}');
+        appLog('[OFFLINE]   HasPassword=${result['HasPassword']}');
+        appLog('[OFFLINE]   CreatedDate=${result['CreatedDate']}, ExpirationDate=${result['ExpirationDate']}');
       } else {
         // No account data available, use basic info
         result['Name'] = node['name'] ?? 'Unknown';
@@ -2446,7 +2455,7 @@ Please upload your certificates:
         result['Id'] = accountId;
         result['CreatedDate'] = null;
         result['ExpirationDate'] = null;
-        print('[OFFLINE] ✗ No account data found for accountId=$accountId, used fallback (result will be empty: Url and Notes)');
+        appLog('[OFFLINE] ✗ No account data found for accountId=$accountId, used fallback (result will be empty: Url and Notes)');
       }
     }
 
@@ -2701,8 +2710,8 @@ Please upload your certificates:
   }
 
   Widget _buildAccountCard(Map<String, dynamic> account, String accountKey) {
-    print('[ACCOUNT_CARD] Rendering account card with data: ${account.keys.toList()}');
-    print('[ACCOUNT_CARD] Full account object: $account');
+    appLog('[ACCOUNT_CARD] Rendering account card with data: ${account.keys.toList()}');
+    appLog('[ACCOUNT_CARD] Full account object: $account');
     
     final name = account['Name'] ?? 'Unknown';
     final accountName = account['AccountName'] ?? 'Unknown Account';
@@ -2715,28 +2724,28 @@ Please upload your certificates:
     var createdDateStr = account['CreatedDate'] as String?;
     var expirationDateStr = account['ExpirationDate'] as String?;
     
-    print('[ACCOUNT_CARD] Initial date extraction: createdDateStr=$createdDateStr, expirationDateStr=$expirationDateStr');
+    appLog('[ACCOUNT_CARD] Initial date extraction: createdDateStr=$createdDateStr, expirationDateStr=$expirationDateStr');
     
     // If dates are missing, try to look them up from _accountsById (works for both online and offline)
     if ((createdDateStr == null || expirationDateStr == null) && accountId.isNotEmpty) {
-      print('[ACCOUNT_CARD] Dates missing, looking up in _accountsById for accountId=$accountId');
+      appLog('[ACCOUNT_CARD] Dates missing, looking up in _accountsById for accountId=$accountId');
       if (_accountsById.containsKey(accountId)) {
         final cachedAccountData = _accountsById[accountId];
         if (cachedAccountData != null) {
           if (createdDateStr == null) {
             createdDateStr = cachedAccountData['CreatedDate'] as String?;
-            print('[ACCOUNT_CARD] Found CreatedDate from _accountsById: $createdDateStr');
+            appLog('[ACCOUNT_CARD] Found CreatedDate from _accountsById: $createdDateStr');
           }
           if (expirationDateStr == null) {
             expirationDateStr = cachedAccountData['ExpirationDate'] as String?;
-            print('[ACCOUNT_CARD] Found ExpirationDate from _accountsById: $expirationDateStr');
+            appLog('[ACCOUNT_CARD] Found ExpirationDate from _accountsById: $expirationDateStr');
           }
         }
       }
       
       // Additional fallback: search in _accountsData if dates still missing (for online tree view accounts)
       if ((createdDateStr == null || expirationDateStr == null) && _accountsData != null) {
-        print('[ACCOUNT_CARD] Dates still missing, searching in _accountsData for accountId=$accountId');
+        appLog('[ACCOUNT_CARD] Dates still missing, searching in _accountsData for accountId=$accountId');
         try {
           final accountFromApi = _accountsData!.accounts
               .cast<Map<String, dynamic>>()
@@ -2751,15 +2760,15 @@ Please upload your certificates:
           if (accountFromApi.isNotEmpty) {
             if (createdDateStr == null) {
               createdDateStr = accountFromApi['CreatedDate'] as String?;
-              print('[ACCOUNT_CARD] Found CreatedDate from _accountsData: $createdDateStr');
+              appLog('[ACCOUNT_CARD] Found CreatedDate from _accountsData: $createdDateStr');
             }
             if (expirationDateStr == null) {
               expirationDateStr = accountFromApi['ExpirationDate'] as String?;
-              print('[ACCOUNT_CARD] Found ExpirationDate from _accountsData: $expirationDateStr');
+              appLog('[ACCOUNT_CARD] Found ExpirationDate from _accountsData: $expirationDateStr');
             }
           }
         } catch (e) {
-          print('[ACCOUNT_CARD] Error searching _accountsData: $e');
+          appLog('[ACCOUNT_CARD] Error searching _accountsData: $e');
         }
       }
     }
@@ -2770,11 +2779,11 @@ Please upload your certificates:
       if (accountData is Map<String, dynamic>) {
         if (createdDateStr == null) {
           createdDateStr = accountData['CreatedDate'] as String?;
-          if (createdDateStr != null) print('[ACCOUNT_CARD] Found CreatedDate from nested accountData: $createdDateStr');
+          if (createdDateStr != null) appLog('[ACCOUNT_CARD] Found CreatedDate from nested accountData: $createdDateStr');
         }
         if (expirationDateStr == null) {
           expirationDateStr = accountData['ExpirationDate'] as String?;
-          if (expirationDateStr != null) print('[ACCOUNT_CARD] Found ExpirationDate from nested accountData: $expirationDateStr');
+          if (expirationDateStr != null) appLog('[ACCOUNT_CARD] Found ExpirationDate from nested accountData: $expirationDateStr');
         }
       }
     }
@@ -2783,24 +2792,24 @@ Please upload your certificates:
     final expirationDate = expirationDateStr != null ? DateTime.tryParse(expirationDateStr) : null;
     final isAccountExpired = expirationDate != null && DateTime.now().isAfter(expirationDate);
     
-    print('[ACCOUNT_CARD] Expiration check: accountId="$accountId", expirationDateStr="$expirationDateStr", expirationDate=$expirationDate, isAccountExpired=$isAccountExpired, now=${DateTime.now()}, expiredCheck=${expirationDate != null ? (DateTime.now().isAfter(expirationDate) ? "YES-EXPIRED" : "NO-NOT-YET") : "NO-DATE"}');
+    appLog('[ACCOUNT_CARD] Expiration check: accountId="$accountId", expirationDateStr="$expirationDateStr", expirationDate=$expirationDate, isAccountExpired=$isAccountExpired, now=${DateTime.now()}, expiredCheck=${expirationDate != null ? (DateTime.now().isAfter(expirationDate) ? "YES-EXPIRED" : "NO-NOT-YET") : "NO-DATE"}');
     
-    print('[ACCOUNT_CARD] Extracted: name=$name, accountName=$accountName, url="$url", notes="$notes", hasPassword=$hasPassword, accountId="$accountId"');
-    print('[ACCOUNT_CARD] Dates: created=$createdDate, expiration=$expirationDate, isExpired=$isAccountExpired');
-    print('[ACCOUNT_CARD] _passwordCache keys available: ${_passwordCache.keys.toList()}');
-    print('[ACCOUNT_CARD] Looking for accountId="$accountId" in cache: ${_passwordCache.containsKey(accountId)}');
+    appLog('[ACCOUNT_CARD] Extracted: name=$name, accountName=$accountName, url="$url", notes="$notes", hasPassword=$hasPassword, accountId="$accountId"');
+    appLog('[ACCOUNT_CARD] Dates: created=$createdDate, expiration=$expirationDate, isExpired=$isAccountExpired');
+    appLog('[ACCOUNT_CARD] _passwordCache keys available: ${_passwordCache.keys.toList()}');
+    appLog('[ACCOUNT_CARD] Looking for accountId="$accountId" in cache: ${_passwordCache.containsKey(accountId)}');
     if (_passwordCache.containsKey(accountId)) {
-      print('[ACCOUNT_CARD] Found in cache: ${_passwordCache[accountId]}');
+      appLog('[ACCOUNT_CARD] Found in cache: ${_redactCacheEntry(_passwordCache[accountId])}');
     }
 
     // If this account has a password and we need to load it, do it now
     if (hasPassword && !_passwordCache.containsKey(accountId)) {
-      print('[ACCOUNT_CARD] Attempting to fetch password for accountId="$accountId"');
+      appLog('[ACCOUNT_CARD] Attempting to fetch password for accountId="$accountId"');
       _fetchPasswordIfNeeded(account);
     } else if (!hasPassword) {
-      print('[ACCOUNT_CARD] Account has no password (hasPassword=$hasPassword)');
+      appLog('[ACCOUNT_CARD] Account has no password (hasPassword=$hasPassword)');
     } else if (_passwordCache.containsKey(accountId)) {
-      print('[ACCOUNT_CARD] Password already cached for accountId="$accountId"');
+      appLog('[ACCOUNT_CARD] Password already cached for accountId="$accountId"');
     }
 
     final passwordData = _passwordCache[accountId] ?? {};
@@ -2816,7 +2825,7 @@ Please upload your certificates:
         // Rejoin remaining parts as password (in case password contains ':')
         password = parts.sublist(2).join(':');
         isAccountExpiredButHasPassword = true;
-        print('[ACCOUNT_CARD] Password found for expired account, showing with warning');
+        appLog('[ACCOUNT_CARD] Password found for expired account, showing with warning');
       }
     }
     
@@ -2833,7 +2842,7 @@ Please upload your certificates:
          !isAccountExpiredButHasPassword);
     final showPassword = _passwordVisibility[accountId] ?? false;
     
-    print('[ACCOUNT_CARD] Password status: isLoading=$isLoading, hasPassword=$hasPassword, password.isEmpty=${password.isEmpty}, passwordData.keys=${passwordData.keys.toList()}, isPasswordExpired=$isPasswordExpired');
+    appLog('[ACCOUNT_CARD] Password status: isLoading=$isLoading, hasPassword=$hasPassword, password.isEmpty=${password.isEmpty}, passwordData.keys=${passwordData.keys.toList()}, isPasswordExpired=$isPasswordExpired');
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
@@ -3080,7 +3089,7 @@ Please upload your certificates:
     Function(bool) onShowPasswordChanged,
     Function(String) onCopied,
   ) {
-    print('[ACCOUNT_CARD_LOCAL] Rendering account card with local state');
+    appLog('[ACCOUNT_CARD_LOCAL] Rendering account card with local state');
     
     final name = account['Name'] ?? 'Unknown';
     final accountName = account['AccountName'] ?? 'Unknown Account';
@@ -3095,17 +3104,17 @@ Please upload your certificates:
     
     // If dates are missing and we're in offline mode, try to look them up from _accountsById
     if ((createdDateStr == null || expirationDateStr == null) && _isOfflineMode && accountId.isNotEmpty) {
-      print('[ACCOUNT_CARD_LOCAL] Dates missing, looking up in _accountsById for accountId=$accountId');
+      appLog('[ACCOUNT_CARD_LOCAL] Dates missing, looking up in _accountsById for accountId=$accountId');
       if (_accountsById.containsKey(accountId)) {
         final cachedAccountData = _accountsById[accountId];
         if (cachedAccountData != null) {
           if (createdDateStr == null) {
             createdDateStr = cachedAccountData['CreatedDate'] as String?;
-            print('[ACCOUNT_CARD_LOCAL] Found CreatedDate from _accountsById: $createdDateStr');
+            appLog('[ACCOUNT_CARD_LOCAL] Found CreatedDate from _accountsById: $createdDateStr');
           }
           if (expirationDateStr == null) {
             expirationDateStr = cachedAccountData['ExpirationDate'] as String?;
-            print('[ACCOUNT_CARD_LOCAL] Found ExpirationDate from _accountsById: $expirationDateStr');
+            appLog('[ACCOUNT_CARD_LOCAL] Found ExpirationDate from _accountsById: $expirationDateStr');
           }
         }
       }
@@ -3133,7 +3142,7 @@ Please upload your certificates:
         // Rejoin remaining parts as password (in case password contains ':')
         password = parts.sublist(2).join(':');
         isAccountExpiredButHasPassword = true;
-        print('[ACCOUNT_CARD_LOCAL] Password found for expired account, showing with warning');
+        appLog('[ACCOUNT_CARD_LOCAL] Password found for expired account, showing with warning');
       }
     }
     
@@ -3389,14 +3398,14 @@ Please upload your certificates:
       // Handle offline account nodes (have _isOfflineAccount flag)
       if (node.containsKey('_isOfflineAccount') &&
           node['_isOfflineAccount'] == true) {
-        print('[TREE] Rendering offline account node: id=${node['accountId']}, nodeKeys=${node.keys.toList()}');
+        appLog('[TREE] Rendering offline account node: id=${node['accountId']}, nodeKeys=${node.keys.toList()}');
         
         // Flatten accountData into node for display (merge nested fields to top level)
         final displayNode = Map<String, dynamic>.from(node);
         if (node.containsKey('accountData') && node['accountData'] is Map) {
           final accountData = node['accountData'] as Map<String, dynamic>;
-          print('[TREE] BEFORE FLATTEN - displayNode.Url=${displayNode['Url']}, accountData.Url=${accountData['Url']}');
-          print('[TREE] BEFORE FLATTEN - displayNode.Notes=${displayNode['Notes']}, accountData.Notes=${accountData['Notes']}');
+          appLog('[TREE] BEFORE FLATTEN - displayNode.Url=${displayNode['Url']}, accountData.Url=${accountData['Url']}');
+          appLog('[TREE] BEFORE FLATTEN - displayNode.Notes=${displayNode['Notes']}, accountData.Notes=${accountData['Notes']}');
           
           // Merge accountData fields into display node for easier access
           for (final entry in accountData.entries) {
@@ -3404,14 +3413,14 @@ Please upload your certificates:
               displayNode[entry.key] = entry.value;
             }
           }
-          print('[TREE] AFTER FLATTEN - displayNode.Url=${displayNode['Url']}, displayNode.Notes=${displayNode['Notes']}');
-          print('[TREE] Flattened accountData for offline node ${node['accountId']}: merged fields from accountData');
+          appLog('[TREE] AFTER FLATTEN - displayNode.Url=${displayNode['Url']}, displayNode.Notes=${displayNode['Notes']}');
+          appLog('[TREE] Flattened accountData for offline node ${node['accountId']}: merged fields from accountData');
         }
         
         // Ensure 'Id' field is set for password cache lookup consistency
         if (!displayNode.containsKey('Id') && node.containsKey('accountId')) {
           displayNode['Id'] = node['accountId'];
-          print('[TREE] Set displayNode[\'Id\'] = ${node['accountId']} (from accountId)');
+          appLog('[TREE] Set displayNode[\'Id\'] = ${node['accountId']} (from accountId)');
         }
         
         return ConstrainedBox(
@@ -3423,7 +3432,7 @@ Please upload your certificates:
         );
       } else {
         // Handle online account nodes (from API, no _isOfflineAccount flag)
-        print('[TREE] Rendering online account node: id=${node['Id'] ?? node['id']}, nodeKeys=${node.keys.toList()}');
+        appLog('[TREE] Rendering online account node: id=${node['Id'] ?? node['id']}, nodeKeys=${node.keys.toList()}');
         
         // For online accounts, merge tree node with full account data from API
         final displayNode = Map<String, dynamic>.from(node);
@@ -3434,12 +3443,12 @@ Please upload your certificates:
                             node['accountId']?.toString() ??
                             node['enterpriseAccountId']?.toString();
         
-        print('[TREE] Online account merge attempt: accountId=$accountId, node.keys=${node.keys.toList()}, _accountsData=${_accountsData != null ? "SET" : "NULL"}, accounts.count=${_accountsData?.accounts.length ?? 0}');
+        appLog('[TREE] Online account merge attempt: accountId=$accountId, node.keys=${node.keys.toList()}, _accountsData=${_accountsData != null ? "SET" : "NULL"}, accounts.count=${_accountsData?.accounts.length ?? 0}');
         
         if (accountId != null && _accountsData != null) {
           try {
             // Find full account data in API response
-            print('[TREE] Searching in ${_accountsData!.accounts.length} accounts for accountId=$accountId');
+            appLog('[TREE] Searching in ${_accountsData!.accounts.length} accounts for accountId=$accountId');
             final fullAccountData = _accountsData!.accounts
                 .cast<Map<String, dynamic>>()
                 .firstWhere(
@@ -3447,7 +3456,7 @@ Please upload your certificates:
                     final accId = acc['Id']?.toString() ?? acc['id']?.toString();
                     final matches = accId == accountId;
                     if (!matches) {
-                      print('[TREE] Comparing: accId="$accId" vs target="$accountId" - NO MATCH');
+                      appLog('[TREE] Comparing: accId="$accId" vs target="$accountId" - NO MATCH');
                     }
                     return matches;
                   },
@@ -3455,7 +3464,7 @@ Please upload your certificates:
                 );
             
             if (fullAccountData.isNotEmpty) {
-              print('[TREE] ✓ Found full account data for online account: id=$accountId, name=${fullAccountData['Name']}');
+              appLog('[TREE] ✓ Found full account data for online account: id=$accountId, name=${fullAccountData['Name']}');
               
               // Merge all fields from full account data into display node
               for (final entry in fullAccountData.entries) {
@@ -3464,24 +3473,24 @@ Please upload your certificates:
                 }
               }
               
-              print('[TREE] Merged online account data: Name=${fullAccountData['Name']}, CreatedDate=${fullAccountData['CreatedDate']}, ExpirationDate=${fullAccountData['ExpirationDate']}');
+              appLog('[TREE] Merged online account data: Name=${fullAccountData['Name']}, CreatedDate=${fullAccountData['CreatedDate']}, ExpirationDate=${fullAccountData['ExpirationDate']}');
             } else {
-              print('[TREE] ✗ Account not found in _accountsData.accounts for id=$accountId');
+              appLog('[TREE] ✗ Account not found in _accountsData.accounts for id=$accountId');
             }
           } catch (e) {
-            print('[TREE] ✗ Error merging online account data: $e');
+            appLog('[TREE] ✗ Error merging online account data: $e');
           }
         } else {
-          print('[TREE] Skipping merge: accountId=${accountId != null ? "SET" : "NULL"}, _accountsData=${_accountsData != null ? "SET" : "NULL"}');
+          appLog('[TREE] Skipping merge: accountId=${accountId != null ? "SET" : "NULL"}, _accountsData=${_accountsData != null ? "SET" : "NULL"}');
         }
         
         // Ensure 'Id' field is set for password cache lookup
         if (!displayNode.containsKey('Id') && accountId != null) {
           displayNode['Id'] = accountId;
-          print('[TREE] Set displayNode[\'Id\'] = $accountId (from extracted accountId) for online account');
+          appLog('[TREE] Set displayNode[\'Id\'] = $accountId (from extracted accountId) for online account');
         }
         
-        print('[TREE] Final displayNode before rendering: Id=${displayNode['Id']}, Name=${displayNode['Name']}, CreatedDate=${displayNode['CreatedDate']}, ExpirationDate=${displayNode['ExpirationDate']}');
+        appLog('[TREE] Final displayNode before rendering: Id=${displayNode['Id']}, Name=${displayNode['Name']}, CreatedDate=${displayNode['CreatedDate']}, ExpirationDate=${displayNode['ExpirationDate']}');
         
         return ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 300, maxWidth: 600),
@@ -3523,7 +3532,7 @@ Please upload your certificates:
       final folderId = node['folderId'] ?? 'unknown';
       final children = _getNodeChildren(node);
 
-      print(
+      appLog(
         '[TREE] Rendering folder node: rawName=$rawFolderName, displayName=$displayName, id=$folderId, children.length=${children.length}',
       );
 
@@ -3595,7 +3604,7 @@ Please upload your certificates:
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           ...children.asMap().entries.map((entry) {
-                            print(
+                            appLog(
                               '[TREE] Processing child ${entry.key} of folder $folderName',
                             );
                             return _buildTreeNode(
@@ -3614,7 +3623,7 @@ Please upload your certificates:
     }
 
     // Unknown node type
-    print('[TREE] Unknown node type: $node');
+    appLog('[TREE] Unknown node type: $node');
     return SizedBox.shrink();
   }
 
@@ -3796,23 +3805,23 @@ Please upload your certificates:
       // In offline mode, use offline tree structure
       if (_folders.isNotEmpty) {
         treeStructure = _buildOfflineTreeStructure();
-        print(
+        appLog(
           '[CONTENT] Offline mode: rendered ${treeStructure.length} root nodes from _folders',
         );
       } else {
-        print('[CONTENT] Offline mode but _folders is empty');
+        appLog('[CONTENT] Offline mode but _folders is empty');
       }
     } else {
       // In online mode, use API tree structure (don't use offline _folders)
       if (_accountsData != null) {
         treeStructure = _buildTreestructure();
-        print(
+        appLog(
           '[CONTENT] Online mode: rendered ${treeStructure.length} root nodes from API tree',
         );
       } else if (_accountsData != null) {
         // Use current data for display
         treeStructure = _buildTreestructure();
-        print('[CONTENT] Online mode (no online data): using cached data');
+        appLog('[CONTENT] Online mode (no online data): using cached data');
       }
     }
 
@@ -3864,7 +3873,7 @@ Please upload your certificates:
                           depth: 0,
                         );
                       } catch (e) {
-                        print('[ERROR] Failed to render tree node: $e');
+                        appLog('[ERROR] Failed to render tree node: $e');
                         return Center(child: Text('Error rendering node: $e'));
                       }
                     }),
@@ -3876,7 +3885,7 @@ Please upload your certificates:
         ),
       );
     } catch (e) {
-      print('[ERROR] Failed to build tree content: $e');
+      appLog('[ERROR] Failed to build tree content: $e');
       return Center(child: Text('Error loading tree: $e'));
     }
   }

@@ -4,6 +4,7 @@ import '../services/database_service.dart';
 import '../services/certificate_service.dart';
 import '../services/configuration_manager.dart';
 import '../services/avatar_service.dart';
+import '../services/data_encryption_service.dart';
 
 class DeleteUserScreen extends StatefulWidget {
   final User currentUser;
@@ -39,6 +40,9 @@ class _DeleteUserScreenState extends State<DeleteUserScreen> {
       // Delete configuration
       final configManager = ConfigurationManager();
       await configManager.deleteConfig(username: widget.currentUser.username);
+
+      // Delete the key that protected this user's cached passwords
+      await DataEncryptionService().deleteKey(widget.currentUser.username);
 
       // Delete avatar
       final avatarService = AvatarService();

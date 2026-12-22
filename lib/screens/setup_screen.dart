@@ -1,11 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'dart:io';
 import 'dart:async';
-import 'dart:convert';
 import '../models/safeguard_config.dart';
 import '../models/user.dart';
 import '../models/auth_token.dart';
@@ -13,6 +10,8 @@ import '../services/certificate_service.dart';
 import '../services/configuration_manager.dart';
 import '../services/avatar_service.dart';
 import '../services/safeguard_service.dart';
+import '../services/tls_trust.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class SetupScreen extends StatefulWidget {
   final ConfigurationManager configManager;
@@ -61,6 +60,13 @@ class _SetupScreenState extends State<SetupScreen> {
   Map<String, dynamic>? _selectedProviderData;
   AuthToken? _currentAuthToken;
 
+  // Server TLS certificate trust
+  String? _pinnedCertSha256; // Fingerprint the user explicitly trusted
+  String? _pinnedForAddress; // Server address the pin belongs to
+  ServerCertificateInfo? _serverCertInfo;
+  bool _checkingCertificate = false;
+  String? _certificateCheckError;
+
   @override
   void initState() {
     super.initState();
@@ -76,7 +82,9 @@ class _SetupScreenState extends State<SetupScreen> {
         cleanedAddress = cleanedAddress.substring(7);
       }
       _serverAddressController.text = cleanedAddress;
-      
+      _pinnedCertSha256 = config.pinnedCertSha256;
+      _pinnedForAddress = cleanedAddress;
+
       // Load saved password authentication credentials
       if (config.authenticationProviderName != null) {
         _selectedAuthProvider = config.authenticationProviderName;
@@ -91,7 +99,7 @@ class _SetupScreenState extends State<SetupScreen> {
     
     // Listen for server address changes and reload providers
     _serverAddressController.addListener(() {
-      print('[SETUP] Server address changed: ${_serverAddressController.text}');
+      appLog('[SETUP] Server address changed: ${_serverAddressController.text}');
       
       // Clean the address by removing https:// or http:// if user accidentally typed it
       final currentText = _serverAddressController.text;
@@ -103,12 +111,25 @@ class _SetupScreenState extends State<SetupScreen> {
           TextPosition(offset: newPosition),
         );
       }
-      
+
+      // A pinned certificate belongs to one server; drop it (and any shown
+      // certificate details) as soon as the address changes.
+      final trimmed = _serverAddressController.text.trim();
+      if (trimmed != _pinnedForAddress &&
+          (_pinnedCertSha256 != null || _serverCertInfo != null)) {
+        setState(() {
+          _pinnedCertSha256 = null;
+          _pinnedForAddress = null;
+          _serverCertInfo = null;
+          _certificateCheckError = null;
+        });
+      }
+
       // Debounce: cancel previous timer and start a new one
       _providerDebounceTimer?.cancel();
       _providerDebounceTimer = Timer(const Duration(milliseconds: 500), () {
         if (_serverAddressController.text.isNotEmpty && !_isLoading) {
-          print('[SETUP] Triggering provider load after debounce');
+          appLog('[SETUP] Triggering provider load after debounce');
           _loadAuthenticationProviders();
         }
       });
@@ -152,10 +173,10 @@ class _SetupScreenState extends State<SetupScreen> {
           _certificateContent = cert;
           _privateKeyContent = key;
         });
-        print('Loaded certificate and key from storage for ${widget.currentUsername}');
+        appLog('Loaded certificate and key from storage for ${widget.currentUsername}');
       }
     } catch (e) {
-      print('Error loading certificates: $e');
+      appLog('Error loading certificates: $e');
     }
   }
 
@@ -390,6 +411,7 @@ class _SetupScreenState extends State<SetupScreen> {
         authenticationRstsProviderId: rstsProviderId,
         authenticationUsername: _passwordLoginUsernameController.text.isNotEmpty ? _passwordLoginUsernameController.text : null,
         authenticationPassword: _passwordLoginPasswordController.text.isNotEmpty ? _passwordLoginPasswordController.text : null,
+        pinnedCertSha256: _pinnedCertSha256,
       );
 
       await widget.configManager.saveConfig(config, username: widget.currentUsername);
@@ -420,7 +442,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
   Future<void> _loadAuthenticationProviders() async {
     try {
-      print('[PROVIDERS] Starting provider load...');
+      appLog('[PROVIDERS] Starting provider load...');
       // Start with default providers
       List<Map<String, dynamic>> providers = [
         {'Name': 'local', 'RstsProviderScope': 'rsts:sts:primaryproviderid:local'},
@@ -431,24 +453,19 @@ class _SetupScreenState extends State<SetupScreen> {
         try {
           final serverAddress = _serverAddressController.text.trim();
           final url = 'https://$serverAddress/service/core/v4/AuthenticationProviders?count=false&orderby=Name';
-          print('[PROVIDERS] Making request to: $url');
+          appLog('[PROVIDERS] Making request to: $url');
 
-          final httpClient = HttpClient();
-          httpClient.badCertificateCallback = (cert, host, port) => true;
+          // Verified TLS: system trust store, or the certificate pinned below
+          final dio = TlsTrust.createDio(
+            pinnedSha256: _pinnedCertSha256,
+            timeout: const Duration(seconds: 5),
+          );
 
-          final dio = Dio(BaseOptions(
-            connectTimeout: const Duration(seconds: 5),
-            receiveTimeout: const Duration(seconds: 5),
-            validateStatus: (status) => status != null,
-          ));
-          
-          dio.httpClientAdapter = IOHttpClientAdapter(createHttpClient: () => httpClient);
-
-          print('[PROVIDERS] Sending GET request...');
+          appLog('[PROVIDERS] Sending GET request...');
           final response = await dio.get(url);
-          print('[PROVIDERS] Response status code: ${response.statusCode}');
-          print('[PROVIDERS] Response data type: ${response.data.runtimeType}');
-          print('[PROVIDERS] Response data: ${response.data}');
+          appLog('[PROVIDERS] Response status code: ${response.statusCode}');
+          appLog('[PROVIDERS] Response data type: ${response.data.runtimeType}');
+          appLog('[PROVIDERS] Response data: ${response.data}');
 
           if (response.statusCode == 200) {
             dynamic data = response.data;
@@ -456,41 +473,41 @@ class _SetupScreenState extends State<SetupScreen> {
             
             // Handle OData response format with $values property
             if (data is List) {
-              print('[PROVIDERS] Response is a List');
+              appLog('[PROVIDERS] Response is a List');
               loadedProviders = List<Map<String, dynamic>>.from(data);
             } else if (data is Map && data.containsKey('\$values')) {
-              print('[PROVIDERS] Response is a Map with \$values property');
+              appLog('[PROVIDERS] Response is a Map with \$values property');
               loadedProviders = List<Map<String, dynamic>>.from(data['\$values']);
             } else if (data is Map) {
-              print('[PROVIDERS] Response is a Map without \$values');
+              appLog('[PROVIDERS] Response is a Map without \$values');
               loadedProviders = [Map<String, dynamic>.from(data)];
             } else {
-              print('[PROVIDERS] Response is of unexpected type: ${data.runtimeType}');
+              appLog('[PROVIDERS] Response is of unexpected type: ${data.runtimeType}');
             }
             
-            print('[PROVIDERS] Parsed ${loadedProviders.length} providers');
+            appLog('[PROVIDERS] Parsed ${loadedProviders.length} providers');
             if (loadedProviders.isNotEmpty) {
               providers = loadedProviders;
-              print('[PROVIDERS] ✓ Loaded ${providers.length} providers from appliance: ${providers.map((p) => p['Name']).toList()}');
+              appLog('[PROVIDERS] ✓ Loaded ${providers.length} providers from appliance: ${providers.map((p) => p['Name']).toList()}');
             } else {
-              print('[PROVIDERS] No providers parsed from response');
+              appLog('[PROVIDERS] No providers parsed from response');
             }
           } else {
-            print('[PROVIDERS] ✗ API returned status ${response.statusCode}: ${response.data}');
+            appLog('[PROVIDERS] ✗ API returned status ${response.statusCode}: ${response.data}');
           }
         } catch (e, stackTrace) {
-          print('[PROVIDERS] ✗ Failed to load from appliance: $e');
-          print('[PROVIDERS] Stack trace: $stackTrace');
+          appLog('[PROVIDERS] ✗ Failed to load from appliance: $e');
+          appLog('[PROVIDERS] Stack trace: $stackTrace');
           // Continue with default providers
         }
       } else {
-        print('[PROVIDERS] Server address is empty, using defaults');
+        appLog('[PROVIDERS] Server address is empty, using defaults');
       }
       
       if (mounted) {
         setState(() {
           _authenticationProviders = providers;
-          print('[PROVIDERS] Updated UI with ${_authenticationProviders.length} providers');
+          appLog('[PROVIDERS] Updated UI with ${_authenticationProviders.length} providers');
           // Keep existing selection if it's still valid
           if (_selectedAuthProvider != null && !providers.any((p) => p['Name'] == _selectedAuthProvider)) {
             _selectedAuthProvider = null;
@@ -506,7 +523,7 @@ class _SetupScreenState extends State<SetupScreen> {
         });
       }
     } catch (e) {
-      print('[PROVIDERS] ✗ Unexpected error in _loadAuthenticationProviders: $e');
+      appLog('[PROVIDERS] ✗ Unexpected error in _loadAuthenticationProviders: $e');
       if (mounted) {
         setState(() {
           _errorMessage = 'Failed to load authentication providers: ${e.toString()}';
@@ -519,11 +536,17 @@ class _SetupScreenState extends State<SetupScreen> {
     // Save current config before navigating to allow viewing other screens
     if (_serverAddressController.text.isNotEmpty) {
       try {
-        final config = SafeguardConfig(
-          serverAddress: _serverAddressController.text.trim(),
-          certificateKey: 'safeguard_certificate',
-          privateKeyKey: 'safeguard_private_key',
-        );
+        final address = _serverAddressController.text.trim();
+        final existing = widget.configManager.config;
+        // Keep the rest of the saved configuration (credentials, pin)
+        final config = existing != null
+            ? existing.copyWith(serverAddress: address, pinnedCertSha256: _pinnedCertSha256, clearPin: _pinnedCertSha256 == null)
+            : SafeguardConfig(
+                serverAddress: address,
+                certificateKey: 'safeguard_certificate',
+                privateKeyKey: 'safeguard_private_key',
+                pinnedCertSha256: _pinnedCertSha256,
+              );
         await widget.configManager.saveConfig(config, username: widget.currentUsername);
       } catch (e) {
         // Silently fail - config save not critical for navigation
@@ -557,13 +580,14 @@ class _SetupScreenState extends State<SetupScreen> {
       final providerName = _selectedAuthProvider!;
       final rstsProviderId = _selectedProviderData!['RstsProviderId'] as String? ?? providerName;
 
-      print('[SETUP] Testing connection with provider: $providerName (RstsProviderId: $rstsProviderId)');
+      appLog('[SETUP] Testing connection with provider: $providerName (RstsProviderId: $rstsProviderId)');
 
       // Create SafeguardService and test password authentication
       final safeguardService = SafeguardService(
         serverAddress: serverAddress,
         certificateService: CertificateService(),
         username: username,
+        pinnedCertSha256: _pinnedCertSha256,
       );
 
       // Test authentication with provided credentials and RSTS provider ID
@@ -576,18 +600,18 @@ class _SetupScreenState extends State<SetupScreen> {
 
       // Persist the API token in memory
       _currentAuthToken = authToken;
-      print('[SETUP] ✓ API token persisted in memory for user: $username');
+      appLog('[SETUP] ✓ API token persisted in memory for user: $username');
       
       // Pass the token to the main SafeguardService so it can be used by RequestScreen
       if (widget.safeguardService != null) {
         widget.safeguardService!.setPasswordAuthToken(authToken);
-        print('[SETUP] ✓ Password auth token passed to SafeguardService for API requests');
+        appLog('[SETUP] ✓ Password auth token passed to SafeguardService for API requests');
       }
       
       // Also pass token back to parent (main.dart) via callback so it can be preserved after service recreation
       if (widget.onPasswordAuthToken != null) {
         widget.onPasswordAuthToken!(authToken);
-        print('[SETUP] ✓ Password auth token passed to parent via callback');
+        appLog('[SETUP] ✓ Password auth token passed to parent via callback');
       }
 
       setState(() {
@@ -606,10 +630,191 @@ class _SetupScreenState extends State<SetupScreen> {
       }
     } catch (e) {
       setState(() {
-        _errorMessage = 'Test connection failed: ${e.toString()}';
+        _errorMessage = TlsTrust.isCertificateError(e)
+            ? 'Test connection failed: the server certificate is not trusted. '
+                'Use "Check server certificate" to review and trust it.'
+            : 'Test connection failed: ${e.toString()}';
         _isLoading = false;
       });
     }
+  }
+
+  /// Fetch the appliance's TLS certificate and show it to the user.
+  Future<void> _checkServerCertificate() async {
+    final address = _serverAddressController.text.trim();
+    if (address.isEmpty) {
+      setState(() => _certificateCheckError = 'Please enter a server address');
+      return;
+    }
+
+    setState(() {
+      _checkingCertificate = true;
+      _certificateCheckError = null;
+    });
+
+    try {
+      final info = await TlsTrust.inspectServer(address);
+      if (!mounted) return;
+      setState(() {
+        _serverCertInfo = info;
+        _checkingCertificate = false;
+      });
+
+      // An OS-trusted certificate needs no pin; otherwise ask explicitly.
+      if (!info.trustedBySystem) {
+        final alreadyPinned = _pinnedCertSha256 != null &&
+            TlsTrust.normalizeFingerprint(_pinnedCertSha256!) ==
+                TlsTrust.normalizeFingerprint(info.sha256Fingerprint);
+        if (!alreadyPinned) {
+          await _confirmPinCertificate(info, address);
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _checkingCertificate = false;
+        _certificateCheckError = 'Could not connect to $address: $e';
+      });
+    }
+  }
+
+  Future<void> _confirmPinCertificate(ServerCertificateInfo info, String address) async {
+    final changed = _pinnedCertSha256 != null;
+    final trust = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(changed ? 'Server certificate changed' : 'Untrusted server certificate'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                changed
+                    ? 'The certificate presented by $address does not match the one you trusted before. '
+                        'This can mean the appliance certificate was replaced - or that someone is intercepting the connection.'
+                    : 'The certificate presented by $address is not trusted by this device '
+                        '(e.g. the appliance\'s self-signed default certificate).',
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Only trust it if the SHA-256 fingerprint matches the one shown in the '
+                'Safeguard appliance settings (Appliance Management > Certificates).',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              _certificateDetails(info),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Trust this certificate'),
+          ),
+        ],
+      ),
+    );
+
+    if (trust == true && mounted) {
+      setState(() {
+        _pinnedCertSha256 = info.sha256Fingerprint;
+        _pinnedForAddress = address;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Certificate trusted. Save the configuration to keep it.'),
+          duration: Duration(seconds: 3),
+        ),
+      );
+      // Now that the server is reachable, refresh the provider list
+      _loadAuthenticationProviders();
+    }
+  }
+
+  Widget _certificateDetails(ServerCertificateInfo info) {
+    String date(DateTime d) => d.toLocal().toString().split('.').first;
+    return SelectableText(
+      'Subject: ${info.subject}\n'
+      'Issuer: ${info.issuer}\n'
+      'Valid: ${date(info.validFrom)} - ${date(info.validUntil)}\n'
+      'SHA-256:\n${info.sha256Fingerprint}',
+      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+    );
+  }
+
+  Widget _buildServerCertificateSection() {
+    final pinned = _pinnedCertSha256;
+    final info = _serverCertInfo;
+
+    Widget status;
+    if (info != null && info.trustedBySystem) {
+      status = Row(children: [
+        Icon(Icons.verified_user, color: Colors.green.shade700, size: 20),
+        const SizedBox(width: 8),
+        const Expanded(child: Text('Certificate trusted by this device')),
+      ]);
+    } else if (pinned != null) {
+      status = Row(children: [
+        Icon(Icons.push_pin, color: Colors.green.shade700, size: 20),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            'Pinned certificate (SHA-256):\n$pinned',
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
+      ]);
+    } else {
+      status = Row(children: [
+        Icon(Icons.info_outline, color: Colors.grey.shade700, size: 20),
+        const SizedBox(width: 8),
+        const Expanded(
+          child: Text(
+            'Only certificates trusted by this device are accepted. '
+            'For a self-signed appliance certificate, check and trust it here.',
+            style: TextStyle(fontSize: 12),
+          ),
+        ),
+      ]);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        status,
+        if (_certificateCheckError != null) ...[
+          const SizedBox(height: 8),
+          Text(_certificateCheckError!, style: TextStyle(color: Colors.red.shade700, fontSize: 12)),
+        ],
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            OutlinedButton.icon(
+              onPressed: _checkingCertificate ? null : _checkServerCertificate,
+              icon: _checkingCertificate
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.security),
+              label: const Text('Check server certificate'),
+            ),
+            if (pinned != null) ...[
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: () => setState(() {
+                  _pinnedCertSha256 = null;
+                  _pinnedForAddress = null;
+                }),
+                child: const Text('Remove pin'),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
   }
 
   @override
@@ -653,6 +858,8 @@ class _SetupScreenState extends State<SetupScreen> {
               helperMaxLines: 2,
             ),
           ),
+          const SizedBox(height: 12),
+          _buildServerCertificateSection(),
           const SizedBox(height: 24),
           ExpansionTile(
             title: Row(

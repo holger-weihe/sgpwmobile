@@ -37,12 +37,6 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
-        
-        <!-- WebView SSL Configuration Provider -->
-        <provider
-            android:name=".WebViewInitializationProvider"
-            android:authorities="com.example.sgpwmobile.webview_init"
-            android:exported="false" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'dart:convert';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 /// Model to store captured browser authentication data
 class BrowserAuthData {
@@ -87,7 +88,7 @@ class BrowserAuthService {
       
       // Check for OAuth2 callback pattern
       if (_isOAuthCallback(uri)) {
-        onDebugLog('[BrowserAuth] 🔄 OAuth callback detected: ${request.url}');
+        onDebugLog('[BrowserAuth] 🔄 OAuth callback detected: ${uri.path}');
         
         final code = uri.queryParameters['code'];
         final token = uri.queryParameters['token'];
@@ -101,7 +102,7 @@ class BrowserAuthService {
             method: 'oauth2_redirect_${code != null ? 'code' : 'token'}',
           );
           
-          onDebugLog('[BrowserAuth] ✅ OAuth captured: code=${code?.substring(0, 10)}...');
+          onDebugLog('[BrowserAuth] ✅ OAuth callback captured (code present: ${code != null})');
           saveAuthData(authData);
           onAuthCaptured(authData);
           return NavigationDecision.prevent;
@@ -158,7 +159,7 @@ class BrowserAuthService {
         await _secureStorage.write(key: _methodKey, value: authData.method!);
       }
     } catch (e) {
-      print('[BrowserAuth] Save error: $e');
+      appLog('[BrowserAuth] Save error: $e');
     }
   }
 
@@ -173,13 +174,13 @@ class BrowserAuthService {
         if (!data.isExpired) {
           return data;
         } else {
-          print('[BrowserAuth] Saved auth data expired');
+          appLog('[BrowserAuth] Saved auth data expired');
           await clearAuthData();
           return null;
         }
       }
     } catch (e) {
-      print('[BrowserAuth] Read error: $e');
+      appLog('[BrowserAuth] Read error: $e');
     }
     return null;
   }
@@ -192,7 +193,7 @@ class BrowserAuthService {
       await _secureStorage.delete(key: _cookieKey);
       await _secureStorage.delete(key: _methodKey);
     } catch (e) {
-      print('[BrowserAuth] Clear error: $e');
+      appLog('[BrowserAuth] Clear error: $e');
     }
   }
 }

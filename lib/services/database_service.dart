@@ -5,6 +5,7 @@ import '../models/user.dart';
 import '../models/account_tree.dart';
 import '../models/cached_password.dart';
 import '../models/cached_account.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class DatabaseService {
   static const String _oldDbName = 'sgpwmobile.db';
@@ -28,10 +29,10 @@ class DatabaseService {
     }
 
     if (_databases.containsKey(username)) {
-      print('[DATABASE] ✓ Returning cached database connection for user=$username');
+      appLog('[DATABASE] ✓ Returning cached database connection for user=$username');
       return _databases[username]!;
     }
-    print('[DATABASE] 🔗 First access - initializing database for user=$username');
+    appLog('[DATABASE] 🔗 First access - initializing database for user=$username');
     final db = await _initDatabaseForUser(username);
     _databases[username] = db;
     return db;
@@ -43,9 +44,9 @@ class DatabaseService {
       try {
         await _databases[username]!.close();
         _databases.remove(username);
-        print('[DATABASE] 🔒 Closed and removed database connection for user=$username');
+        appLog('[DATABASE] 🔒 Closed and removed database connection for user=$username');
       } catch (e) {
-        print('[DATABASE] ⚠️  Error closing database for $username: $e');
+        appLog('[DATABASE] ⚠️  Error closing database for $username: $e');
       }
     }
   }
@@ -58,11 +59,11 @@ class DatabaseService {
       final oldDbFile = File(oldPath);
 
       if (!oldDbFile.existsSync()) {
-        print('[DATABASE] ✅ No old database found - fresh start');
+        appLog('[DATABASE] ✅ No old database found - fresh start');
         return;
       }
 
-      print('[DATABASE] 📦 OLD DATABASE DETECTED - Starting migration process...');
+      appLog('[DATABASE] 📦 OLD DATABASE DETECTED - Starting migration process...');
 
       // Open old database
       final oldDb = await openDatabase(
@@ -75,14 +76,14 @@ class DatabaseService {
 
       // Read all users from old database
       final userMaps = await oldDb.query(usersTable);
-      print('[DATABASE] 📋 Found ${userMaps.length} users in old database');
+      appLog('[DATABASE] 📋 Found ${userMaps.length} users in old database');
 
       if (userMaps.isEmpty) {
         // No users in old database, just delete it
-        print('[DATABASE] ⚠️  No users in old database - deleting...');
+        appLog('[DATABASE] ⚠️  No users in old database - deleting...');
         await oldDb.close();
         await deleteDatabase(oldPath);
-        print('[DATABASE] ✅ Old empty database deleted');
+        appLog('[DATABASE] ✅ Old empty database deleted');
         return;
       }
 
@@ -96,12 +97,12 @@ class DatabaseService {
       await oldDb.close();
       try {
         await deleteDatabase(oldPath);
-        print('[DATABASE] ✅ Old shared database deleted successfully');
+        appLog('[DATABASE] ✅ Old shared database deleted successfully');
       } catch (e) {
-        print('[DATABASE] ⚠️  Could not delete old database: $e');
+        appLog('[DATABASE] ⚠️  Could not delete old database: $e');
       }
     } catch (e) {
-      print('[DATABASE] ❌ Migration error: $e');
+      appLog('[DATABASE] ❌ Migration error: $e');
       // Continue anyway - old database will remain but new per-user databases are created
     }
   }
@@ -109,7 +110,7 @@ class DatabaseService {
   /// Migrate a single user's data to their per-user database
   Future<void> _migrateUserData(Database oldDb, String username) async {
     try {
-      print('[DATABASE] 📦 Migrating user: $username');
+      appLog('[DATABASE] 📦 Migrating user: $username');
 
       // Create new database for this user
       final newDb = await _initDatabaseForUser(username);
@@ -126,7 +127,7 @@ class DatabaseService {
           userData.first,
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
-        print('[DATABASE]   ✓ User record migrated: $username');
+        appLog('[DATABASE]   ✓ User record migrated: $username');
       }
 
       // Migrate account_tree table
@@ -142,7 +143,7 @@ class DatabaseService {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
-      print('[DATABASE]   ✓ Account tree migrated: ${treeData.length} nodes');
+      appLog('[DATABASE]   ✓ Account tree migrated: ${treeData.length} nodes');
 
       // Migrate cached_passwords table
       final passwordData = await oldDb.query(
@@ -157,7 +158,7 @@ class DatabaseService {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
-      print('[DATABASE]   ✓ Cached passwords migrated: ${passwordData.length} passwords');
+      appLog('[DATABASE]   ✓ Cached passwords migrated: ${passwordData.length} passwords');
 
       // Migrate cached_accounts table
       final accountData = await oldDb.query(
@@ -172,12 +173,12 @@ class DatabaseService {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
-      print('[DATABASE]   ✓ Cached accounts migrated: ${accountData.length} accounts');
+      appLog('[DATABASE]   ✓ Cached accounts migrated: ${accountData.length} accounts');
 
       await newDb.close();
-      print('[DATABASE] ✅ Migration complete for user: $username');
+      appLog('[DATABASE] ✅ Migration complete for user: $username');
     } catch (e) {
-      print('[DATABASE] ❌ Error migrating user $username: $e');
+      appLog('[DATABASE] ❌ Error migrating user $username: $e');
     }
   }
 
@@ -187,7 +188,7 @@ class DatabaseService {
     final dbFileName = 'sgpwmobile_$username.db';
     final path = join(databasePath, dbFileName);
 
-    print('[DATABASE] 🔧 Opening database: $dbFileName');
+    appLog('[DATABASE] 🔧 Opening database: $dbFileName');
 
     // Try to open database, if it fails due to schema issues, delete and recreate
     try {
@@ -200,32 +201,32 @@ class DatabaseService {
 
       // CRITICAL: Enable FOREIGN KEY constraints (SQLite disabled by default)
       await db.execute('PRAGMA foreign_keys = ON');
-      print('[DATABASE] ✅ FOREIGN KEY constraints ENABLED for user=$username');
+      appLog('[DATABASE] ✅ FOREIGN KEY constraints ENABLED for user=$username');
 
       // Verify critical tables and columns exist
       final isValid = await _checkTableExists(db);
       if (!isValid) {
-        print('[DATABASE] Schema validation failed for user=$username! Deleting and recreating database...');
+        appLog('[DATABASE] Schema validation failed for user=$username! Deleting and recreating database...');
         await db.close();
         try {
           await deleteDatabase(path);
-          print('[DATABASE] Old database deleted for user=$username');
+          appLog('[DATABASE] Old database deleted for user=$username');
         } catch (e) {
-          print('[DATABASE] Error deleting old database for $username: $e');
+          appLog('[DATABASE] Error deleting old database for $username: $e');
         }
         // Recursively open database which will trigger onCreate
         return _initDatabaseForUser(username);
       }
 
-      print('[DATABASE] 🔗 Opened database: $dbFileName for user=$username');
+      appLog('[DATABASE] 🔗 Opened database: $dbFileName for user=$username');
       return db;
     } catch (e) {
-      print('[DATABASE] Error opening database for user=$username: $e. Deleting and recreating...');
+      appLog('[DATABASE] Error opening database for user=$username: $e. Deleting and recreating...');
       try {
         await deleteDatabase(path);
-        print('[DATABASE] Old database deleted due to error for user=$username');
+        appLog('[DATABASE] Old database deleted due to error for user=$username');
       } catch (deleteError) {
-        print('[DATABASE] Error deleting old database for $username: $deleteError');
+        appLog('[DATABASE] Error deleting old database for $username: $deleteError');
       }
 
       // Retry opening with fresh database
@@ -238,7 +239,7 @@ class DatabaseService {
       
       // CRITICAL: Enable FOREIGN KEY constraints (SQLite disabled by default)
       await db.execute('PRAGMA foreign_keys = ON');
-      print('[DATABASE] ✅ FOREIGN KEY constraints ENABLED after error recovery for user=$username');
+      appLog('[DATABASE] ✅ FOREIGN KEY constraints ENABLED after error recovery for user=$username');
       
       return db;
     }
@@ -261,7 +262,7 @@ class DatabaseService {
       final cachedAccountsExists = await db.rawQuery(
           "SELECT name FROM sqlite_master WHERE type='table' AND name='$cachedAccountsTable'");
       if (cachedAccountsExists.isEmpty) {
-        print('Table $cachedAccountsTable missing!');
+        appLog('Table $cachedAccountsTable missing!');
         return false;
       }
 
@@ -278,18 +279,18 @@ class DatabaseService {
         });
         
         if (!hasAccountDataColumn) {
-          print('Column account_data missing from $accountTreeTable table - schema mismatch!');
+          appLog('Column account_data missing from $accountTreeTable table - schema mismatch!');
           return false;
         }
       } catch (pragmaError) {
-        print('Error checking columns with PRAGMA: $pragmaError');
+        appLog('Error checking columns with PRAGMA: $pragmaError');
         // If PRAGMA fails, assume schema is invalid
         return false;
       }
 
       return true;
     } catch (e) {
-      print('Error checking database schema: $e');
+      appLog('Error checking database schema: $e');
       return false;
     }
   }
@@ -377,10 +378,10 @@ class DatabaseService {
       // Add is_offline column to users table if it doesn't exist
       try {
         await db.execute('ALTER TABLE $usersTable ADD COLUMN is_offline INTEGER DEFAULT 1');
-        print('Database migrated: Added is_offline column to $usersTable');
+        appLog('Database migrated: Added is_offline column to $usersTable');
       } catch (e) {
         // Column might already exist, ignore error
-        print('Migration note: $e');
+        appLog('Migration note: $e');
       }
     }
 
@@ -389,10 +390,10 @@ class DatabaseService {
       try {
         await db.execute(
             'ALTER TABLE $accountTreeTable ADD COLUMN account_data TEXT');
-        print('Database migrated: Added account_data column to $accountTreeTable');
+        appLog('Database migrated: Added account_data column to $accountTreeTable');
       } catch (e) {
         // Column might already exist, ignore error
-        print('Migration note: $e');
+        appLog('Migration note: $e');
       }
 
       // Create cached_accounts table if it doesn't exist
@@ -413,9 +414,9 @@ class DatabaseService {
             UNIQUE (username, id)
           )
         ''');
-        print('Database migrated: Created $cachedAccountsTable table');
+        appLog('Database migrated: Created $cachedAccountsTable table');
       } catch (e) {
-        print('Migration note: $e');
+        appLog('Migration note: $e');
       }
 
       // Create index for cached_accounts if it doesn't exist
@@ -423,7 +424,7 @@ class DatabaseService {
         await db.execute(
             'CREATE INDEX IF NOT EXISTS idx_cached_accounts_username ON $cachedAccountsTable(username)');
       } catch (e) {
-        print('Migration note: $e');
+        appLog('Migration note: $e');
       }
     }
 
@@ -432,10 +433,10 @@ class DatabaseService {
       try {
         await db.execute(
             'ALTER TABLE $accountTreeTable ADD COLUMN sequence_order INTEGER');
-        print('Database migrated: Added sequence_order column to $accountTreeTable');
+        appLog('Database migrated: Added sequence_order column to $accountTreeTable');
       } catch (e) {
         // Column might already exist, ignore error
-        print('Migration note: $e');
+        appLog('Migration note: $e');
       }
     }
 
@@ -444,17 +445,17 @@ class DatabaseService {
       try {
         await db.execute(
             'ALTER TABLE $cachedPasswordsTable ADD COLUMN account_expiration_date TEXT');
-        print('Database migrated: Added account_expiration_date column to $cachedPasswordsTable');
+        appLog('Database migrated: Added account_expiration_date column to $cachedPasswordsTable');
       } catch (e) {
-        print('Migration note (account_expiration_date): $e');
+        appLog('Migration note (account_expiration_date): $e');
       }
 
       try {
         await db.execute(
             'ALTER TABLE $cachedPasswordsTable ADD COLUMN account_created_date TEXT');
-        print('Database migrated: Added account_created_date column to $cachedPasswordsTable');
+        appLog('Database migrated: Added account_created_date column to $cachedPasswordsTable');
       } catch (e) {
-        print('Migration note (account_created_date): $e');
+        appLog('Migration note (account_created_date): $e');
       }
     }
   }
@@ -617,9 +618,9 @@ class DatabaseService {
         where: 'username = ?',
         whereArgs: [username],
       );
-      print('[CACHE] Deleted cached accounts for user: $username');
+      appLog('[CACHE] Deleted cached accounts for user: $username');
     } catch (e) {
-      print('Error deleting cached accounts for $username: $e');
+      appLog('Error deleting cached accounts for $username: $e');
     }
   }
 
@@ -641,7 +642,7 @@ class DatabaseService {
         }
       });
     } catch (e) {
-      print('Error inserting cached accounts: $e');
+      appLog('Error inserting cached accounts: $e');
     }
   }
 
@@ -656,7 +657,7 @@ class DatabaseService {
       );
       return result.map((map) => CachedAccount.fromMap(map)).toList();
     } catch (e) {
-      print('Error loading cached accounts for $username: $e');
+      appLog('Error loading cached accounts for $username: $e');
       return [];
     }
   }
@@ -679,7 +680,7 @@ class DatabaseService {
       }
       return CachedAccount.fromMap(result.first);
     } catch (e) {
-      print('Error loading cached account $accountId for $username: $e');
+      appLog('Error loading cached account $accountId for $username: $e');
       return null;
     }
   }
@@ -690,10 +691,10 @@ class DatabaseService {
   Future<void> insertCachedPassword(CachedPassword cachedPassword) async {
     try {
       final startTime = DateTime.now();
-      print('[DB_INSERT] 🟢 BEGIN: accountId=${cachedPassword.accountId}, username=${cachedPassword.username}');
+      appLog('[DB_INSERT] 🟢 BEGIN: accountId=${cachedPassword.accountId}, username=${cachedPassword.username}');
       
       final db = await getDatabase(cachedPassword.username);
-      print('[DB_INSERT] ✓ Connection acquired (${DateTime.now().difference(startTime).inMilliseconds}ms)');
+      appLog('[DB_INSERT] ✓ Connection acquired (${DateTime.now().difference(startTime).inMilliseconds}ms)');
       
       // CRITICAL: Verify user exists in users table before inserting cached password
       final userCheck = await db.query(
@@ -702,7 +703,7 @@ class DatabaseService {
         whereArgs: [cachedPassword.username],
       );
       if (userCheck.isEmpty) {
-        print('[DB_INSERT] ⚠️ WARNING: User ${cachedPassword.username} not found in users table! Creating stub entry...');
+        appLog('[DB_INSERT] ⚠️ WARNING: User ${cachedPassword.username} not found in users table! Creating stub entry...');
         // Create a stub user entry to satisfy foreign key constraint
         try {
           await db.insert(
@@ -715,9 +716,9 @@ class DatabaseService {
             },
             conflictAlgorithm: ConflictAlgorithm.ignore,
           );
-          print('[DB_INSERT] ✅ Created stub user entry for ${cachedPassword.username}');
+          appLog('[DB_INSERT] ✅ Created stub user entry for ${cachedPassword.username}');
         } catch (e) {
-          print('[DB_INSERT] ⚠️ Could not create stub user: $e');
+          appLog('[DB_INSERT] ⚠️ Could not create stub user: $e');
         }
       }
       
@@ -733,13 +734,13 @@ class DatabaseService {
         'account_created_date': cachedPassword.accountCreatedDate?.toIso8601String(),
       };
       
-      print('[DB_INSERT] 📋 Insert map: username=${insertMap['username']}, account_id=${insertMap['account_id']}, accountExpirationDate=${insertMap['account_expiration_date']}, accountCreatedDate=${insertMap['account_created_date']}, encrypted_password.length=${(insertMap['encrypted_password'] as String).length}');
+      appLog('[DB_INSERT] 📋 Insert map: username=${insertMap['username']}, account_id=${insertMap['account_id']}, accountExpirationDate=${insertMap['account_expiration_date']}, accountCreatedDate=${insertMap['account_created_date']}, encrypted_password.length=${(insertMap['encrypted_password'] as String).length}');
       
       // Use explicit transaction for better control
-      print('[DB_INSERT] 📝 Starting transaction...');
+      appLog('[DB_INSERT] 📝 Starting transaction...');
       await db.transaction((txn) async {
         final insertTime = DateTime.now();
-        print('[DB_INSERT] 📝 Executing INSERT for ${cachedPassword.accountId}...');
+        appLog('[DB_INSERT] 📝 Executing INSERT for ${cachedPassword.accountId}...');
         
         final insertResult = await txn.insert(
           cachedPasswordsTable,
@@ -747,8 +748,8 @@ class DatabaseService {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
         
-        print('[DB_INSERT] ✓ INSERT returned rowId=$insertResult (${DateTime.now().difference(insertTime).inMilliseconds}ms)');
-        print('[DB_INSERT] 📝 Transaction will be committed automatically on return');
+        appLog('[DB_INSERT] ✓ INSERT returned rowId=$insertResult (${DateTime.now().difference(insertTime).inMilliseconds}ms)');
+        appLog('[DB_INSERT] 📝 Transaction will be committed automatically on return');
         
         // Verify within the SAME transaction before it commits
         final txnVerifyResult = await txn.query(
@@ -756,16 +757,16 @@ class DatabaseService {
           where: 'username = ? AND account_id = ?',
           whereArgs: [cachedPassword.username, cachedPassword.accountId],
         );
-        print('[DB_INSERT] ✓ TRANSACTION-SCOPED VERIFY: found ${txnVerifyResult.length} row(s) inside transaction');
+        appLog('[DB_INSERT] ✓ TRANSACTION-SCOPED VERIFY: found ${txnVerifyResult.length} row(s) inside transaction');
         if (txnVerifyResult.isNotEmpty) {
-          print('[DB_INSERT] ✓ Inside transaction: cached_at=${txnVerifyResult.first['cached_at']}, expires_at=${txnVerifyResult.first['expires_at']}');
+          appLog('[DB_INSERT] ✓ Inside transaction: cached_at=${txnVerifyResult.first['cached_at']}, expires_at=${txnVerifyResult.first['expires_at']}');
         }
       });
-      print('[DB_INSERT] ✓ Transaction completed and committed');
+      appLog('[DB_INSERT] ✓ Transaction completed and committed');
       
       // CRITICAL: Verify the insert persisted AFTER transaction closed
       final verifyTime = DateTime.now();
-      print('[DB_INSERT] 🔍 Post-transaction verification (outside txn)...');
+      appLog('[DB_INSERT] 🔍 Post-transaction verification (outside txn)...');
       final verifyResult = await db.query(
         cachedPasswordsTable,
         where: 'username = ? AND account_id = ?',
@@ -780,16 +781,16 @@ class DatabaseService {
           where: 'username = ?',
           whereArgs: [cachedPassword.username],
         );
-        print('[DB_INSERT] 🔍 DEBUG: Total rows in table=${allRows.length}, rows for ${cachedPassword.username}=${thisUserRows.length}');
-        print('[DB_INSERT] 🔍 Rows for this user: ${thisUserRows.map((r) => '${r['account_id']}').toList()}');
-        print('[DB_INSERT] 🔍 All account_ids in database: ${allRows.map((r) => '${r['account_id']}').toList()}');
+        appLog('[DB_INSERT] 🔍 DEBUG: Total rows in table=${allRows.length}, rows for ${cachedPassword.username}=${thisUserRows.length}');
+        appLog('[DB_INSERT] 🔍 Rows for this user: ${thisUserRows.map((r) => '${r['account_id']}').toList()}');
+        appLog('[DB_INSERT] 🔍 All account_ids in database: ${allRows.map((r) => '${r['account_id']}').toList()}');
         throw Exception('INSERT transaction completed but verification query returned EMPTY! Data not persisted to disk!');
       }
       
-      print('[DB_INSERT] ✅ VERIFIED: accountId=${cachedPassword.accountId}, verified=${verifyResult.length} row(s), cached_at=${verifyResult.first['cached_at']}, verifyTime=${DateTime.now().difference(verifyTime).inMilliseconds}ms, totalTime=${DateTime.now().difference(startTime).inMilliseconds}ms');
+      appLog('[DB_INSERT] ✅ VERIFIED: accountId=${cachedPassword.accountId}, verified=${verifyResult.length} row(s), cached_at=${verifyResult.first['cached_at']}, verifyTime=${DateTime.now().difference(verifyTime).inMilliseconds}ms, totalTime=${DateTime.now().difference(startTime).inMilliseconds}ms');
     } catch (e) {
-      print('[DB_INSERT] ❌ ERROR: accountId=${cachedPassword.accountId}: $e');
-      print('[DB_INSERT] Stack trace: ${StackTrace.current}');
+      appLog('[DB_INSERT] ❌ ERROR: accountId=${cachedPassword.accountId}: $e');
+      appLog('[DB_INSERT] Stack trace: ${StackTrace.current}');
       rethrow;
     }
   }
@@ -816,15 +817,15 @@ class DatabaseService {
       String username, String accountId) async {
     try {
       final startTime = DateTime.now();
-      print('[DB_RETRIEVE] 🔍 START: username=$username, accountId=$accountId');
+      appLog('[DB_RETRIEVE] 🔍 START: username=$username, accountId=$accountId');
       
       final db = await getDatabase(username);
       
       // First, check all passwords in table for debugging
       final allResults = await db.query(cachedPasswordsTable);
-      print('[DB_RETRIEVE] 📊 Total passwords in table: ${allResults.length}');
+      appLog('[DB_RETRIEVE] 📊 Total passwords in table: ${allResults.length}');
       if (allResults.isNotEmpty) {
-        print('[DB_RETRIEVE] 📝 Accounts in DB: ${allResults.map((r) => r['account_id']).toList()}');
+        appLog('[DB_RETRIEVE] 📝 Accounts in DB: ${allResults.map((r) => r['account_id']).toList()}');
       }
       
       final result = await db.query(
@@ -834,14 +835,14 @@ class DatabaseService {
       );
 
       if (result.isEmpty) {
-        print('[DB_RETRIEVE] ❌ Query returned EMPTY for $accountId (${DateTime.now().difference(startTime).inMilliseconds}ms)');
+        appLog('[DB_RETRIEVE] ❌ Query returned EMPTY for $accountId (${DateTime.now().difference(startTime).inMilliseconds}ms)');
         return null;
       }
       
-      print('[DB_RETRIEVE] ✅ Found password for $accountId (${DateTime.now().difference(startTime).inMilliseconds}ms)');
+      appLog('[DB_RETRIEVE] ✅ Found password for $accountId (${DateTime.now().difference(startTime).inMilliseconds}ms)');
       return CachedPassword.fromMap(result.first);
     } catch (e) {
-      print('[DB_RETRIEVE] 💥 ERROR: $e');
+      appLog('[DB_RETRIEVE] 💥 ERROR: $e');
       rethrow;
     }
   }
@@ -873,7 +874,7 @@ class DatabaseService {
   Future<void> deleteCachedPasswordsForUser(String username) async {
     try {
       final db = await getDatabase(username);
-      print('[DB_DELETE] 🗑️  Deleting all cached passwords for user=$username...');
+      appLog('[DB_DELETE] 🗑️  Deleting all cached passwords for user=$username...');
       
       // First, count existing rows
       final beforeCount = await db.query(
@@ -881,7 +882,7 @@ class DatabaseService {
         where: 'username = ?',
         whereArgs: [username],
       );
-      print('[DB_DELETE] 📊 Before delete: ${beforeCount.length} rows for $username (accounts: ${beforeCount.map((r) => r['account_id']).toList()})');
+      appLog('[DB_DELETE] 📊 Before delete: ${beforeCount.length} rows for $username (accounts: ${beforeCount.map((r) => r['account_id']).toList()})');
       
       final result = await db.delete(
         cachedPasswordsTable,
@@ -889,7 +890,7 @@ class DatabaseService {
         whereArgs: [username],
       );
       
-      print('[DB_DELETE] ✓ Delete completed: removed $result rows');
+      appLog('[DB_DELETE] ✓ Delete completed: removed $result rows');
       
       // Verify deletion
       final afterCount = await db.query(
@@ -897,12 +898,12 @@ class DatabaseService {
         where: 'username = ?',
         whereArgs: [username],
       );
-      print('[DB_DELETE] 📊 After delete: ${afterCount.length} rows for $username');
+      appLog('[DB_DELETE] 📊 After delete: ${afterCount.length} rows for $username');
       if (afterCount.isNotEmpty) {
-        print('[DB_DELETE] ⚠️  WARNING: Delete may have failed! Still have rows: ${afterCount.map((r) => r['account_id']).toList()}');
+        appLog('[DB_DELETE] ⚠️  WARNING: Delete may have failed! Still have rows: ${afterCount.map((r) => r['account_id']).toList()}');
       }
     } catch (e) {
-      print('[DB_DELETE] ❌ ERROR: $e');
+      appLog('[DB_DELETE] ❌ ERROR: $e');
       rethrow;
     }
   }
@@ -922,9 +923,9 @@ class DatabaseService {
     try {
       final db = await getDatabase(username);
       
-      print('\n╔════════════════════════════════════════════════════════════════╗');
-      print('║ DATABASE DIAGNOSTIC DUMP FOR USER: $username');
-      print('╚════════════════════════════════════════════════════════════════╝');
+      appLog('\n╔════════════════════════════════════════════════════════════════╗');
+      appLog('║ DATABASE DIAGNOSTIC DUMP FOR USER: $username');
+      appLog('╚════════════════════════════════════════════════════════════════╝');
       
       // Get all passwords for this user
       final allPasswords = await db.query(
@@ -934,39 +935,35 @@ class DatabaseService {
         orderBy: 'account_id ASC',
       );
       
-      print('\n📊 CACHED PASSWORDS TABLE - Total rows for $username: ${allPasswords.length}');
+      appLog('\n📊 CACHED PASSWORDS TABLE - Total rows for $username: ${allPasswords.length}');
       
       if (allPasswords.isEmpty) {
-        print('   ⚠️  TABLE IS EMPTY - NO CACHED PASSWORDS FOUND!');
+        appLog('   ⚠️  TABLE IS EMPTY - NO CACHED PASSWORDS FOUND!');
       } else {
-        print('   ┌─ Account IDs in database: ${allPasswords.map((p) => p['account_id']).toList()}');
-        print('   │');
+        appLog('   ┌─ Account IDs in database: ${allPasswords.map((p) => p['account_id']).toList()}');
+        appLog('   │');
         
         for (final pwd in allPasswords) {
           final accountId = pwd['account_id']?.toString() ?? 'NULL';
           final accountName = pwd['account_name']?.toString() ?? 'NULL';
-          final passwordPreview = pwd['encrypted_password'] != null 
-            ? (pwd['encrypted_password'].toString().length > 20 
-              ? '${pwd['encrypted_password'].toString().substring(0, 20)}...' 
-              : pwd['encrypted_password'].toString())
-            : 'NULL';
+          final passwordPreview = pwd['encrypted_password'] != null ? '<encrypted>' : 'NULL';
           final cachedAt = pwd['cached_at']?.toString() ?? 'NULL';
           final expiresAt = pwd['expires_at']?.toString() ?? 'NULL';
           
-          print('   │');
-          print('   ├─ 🔐 Account ID: $accountId');
-          print('   │  Name: $accountName');
-          print('   │  Password: $passwordPreview');
-          print('   │  Cached: $cachedAt');
-          print('   │  Expires: $expiresAt');
+          appLog('   │');
+          appLog('   ├─ 🔐 Account ID: $accountId');
+          appLog('   │  Name: $accountName');
+          appLog('   │  Password: $passwordPreview');
+          appLog('   │  Cached: $cachedAt');
+          appLog('   │  Expires: $expiresAt');
         }
-        print('   │');
-        print('   └─ ✅ Total: ${allPasswords.length} passwords cached');
+        appLog('   │');
+        appLog('   └─ ✅ Total: ${allPasswords.length} passwords cached');
       }
       
       // Get total count across ALL users
       final totalCount = await db.query(cachedPasswordsTable);
-      print('\n📈 TOTAL PASSWORDS IN TABLE (ALL USERS): ${totalCount.length}');
+      appLog('\n📈 TOTAL PASSWORDS IN TABLE (ALL USERS): ${totalCount.length}');
       
       if (totalCount.isNotEmpty) {
         final uniqueUsers = <String>{};
@@ -977,17 +974,17 @@ class DatabaseService {
           uniqueAccounts.add(row['account_id']?.toString() ?? 'NULL');
         }
         
-        print('   Users in DB: ${uniqueUsers.toList()}');
-        print('   Unique account IDs: ${uniqueAccounts.toList()}');
+        appLog('   Users in DB: ${uniqueUsers.toList()}');
+        appLog('   Unique account IDs: ${uniqueAccounts.toList()}');
       }
       
-      print('\n╔════════════════════════════════════════════════════════════════╗');
-      print('║ END DIAGNOSTIC DUMP');
-      print('╚════════════════════════════════════════════════════════════════╝\n');
+      appLog('\n╔════════════════════════════════════════════════════════════════╗');
+      appLog('║ END DIAGNOSTIC DUMP');
+      appLog('╚════════════════════════════════════════════════════════════════╝\n');
       
     } catch (e) {
-      print('[DIAGNOSTIC] ERROR: $e');
-      print('[DIAGNOSTIC] Stack: ${StackTrace.current}');
+      appLog('[DIAGNOSTIC] ERROR: $e');
+      appLog('[DIAGNOSTIC] Stack: ${StackTrace.current}');
     }
   }
 
@@ -998,9 +995,9 @@ class DatabaseService {
       try {
         await _databases[username]!.close();
         _databases.remove(username);
-        print('[DATABASE] 🔒 Closed database for user=$username');
+        appLog('[DATABASE] 🔒 Closed database for user=$username');
       } catch (e) {
-        print('[DATABASE] ⚠️  Error closing database for $username: $e');
+        appLog('[DATABASE] ⚠️  Error closing database for $username: $e');
       }
     }
   }

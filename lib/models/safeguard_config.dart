@@ -7,6 +7,11 @@ class SafeguardConfig {
   final String? authenticationUsername;
   final String? authenticationPassword;
 
+  /// SHA-256 fingerprint of the appliance's TLS certificate that the user
+  /// explicitly chose to trust (for certificates not trusted by the OS,
+  /// e.g. the appliance's self-signed default). Null = OS trust store only.
+  final String? pinnedCertSha256;
+
   SafeguardConfig({
     required this.serverAddress,
     required this.certificateKey,
@@ -15,6 +20,7 @@ class SafeguardConfig {
     this.authenticationRstsProviderId,
     this.authenticationUsername,
     this.authenticationPassword,
+    this.pinnedCertSha256,
   });
 
   factory SafeguardConfig.fromJson(Map<String, dynamic> json) {
@@ -26,6 +32,7 @@ class SafeguardConfig {
       authenticationRstsProviderId: json['authenticationRstsProviderId'] as String?,
       authenticationUsername: json['authenticationUsername'] as String?,
       authenticationPassword: json['authenticationPassword'] as String?,
+      pinnedCertSha256: json['pinnedCertSha256'] as String?,
     );
   }
 
@@ -38,6 +45,34 @@ class SafeguardConfig {
       'authenticationRstsProviderId': authenticationRstsProviderId,
       'authenticationUsername': authenticationUsername,
       'authenticationPassword': authenticationPassword,
+      'pinnedCertSha256': pinnedCertSha256,
     };
+  }
+
+  /// Copy with changes. Pass [clearPin] to drop the pinned certificate
+  /// (required whenever the server address changes).
+  SafeguardConfig copyWith({
+    String? serverAddress,
+    String? certificateKey,
+    String? privateKeyKey,
+    String? authenticationProviderName,
+    String? authenticationRstsProviderId,
+    String? authenticationUsername,
+    String? authenticationPassword,
+    String? pinnedCertSha256,
+    bool clearPin = false,
+  }) {
+    return SafeguardConfig(
+      serverAddress: serverAddress ?? this.serverAddress,
+      certificateKey: certificateKey ?? this.certificateKey,
+      privateKeyKey: privateKeyKey ?? this.privateKeyKey,
+      authenticationProviderName:
+          authenticationProviderName ?? this.authenticationProviderName,
+      authenticationRstsProviderId:
+          authenticationRstsProviderId ?? this.authenticationRstsProviderId,
+      authenticationUsername: authenticationUsername ?? this.authenticationUsername,
+      authenticationPassword: authenticationPassword ?? this.authenticationPassword,
+      pinnedCertSha256: clearPin ? null : (pinnedCertSha256 ?? this.pinnedCertSha256),
+    );
   }
 }

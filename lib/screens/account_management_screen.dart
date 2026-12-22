@@ -8,7 +8,9 @@ import '../services/certificate_service.dart';
 import '../services/configuration_manager.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/avatar_service.dart';
+import '../services/data_encryption_service.dart';
 import 'change_password_screen.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class AccountManagementScreen extends StatefulWidget {
   final String currentUsername;
@@ -79,21 +81,21 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
           _currentUser = newUser;
           _isLoading = false;
         });
-        print('[ACCOUNT_MGMT] Created new user profile for ${widget.currentUsername}');
+        appLog('[ACCOUNT_MGMT] Created new user profile for ${widget.currentUsername}');
       } else {
         setState(() {
           _users = [currentUser];
           _currentUser = currentUser;
           _isLoading = false;
         });
-        print('[ACCOUNT_MGMT] Loaded user profile for ${widget.currentUsername}');
+        appLog('[ACCOUNT_MGMT] Loaded user profile for ${widget.currentUsername}');
       }
     } catch (e) {
       setState(() {
         _errorMessage = 'Failed to load user: ${e.toString()}';
         _isLoading = false;
       });
-      print('[ACCOUNT_MGMT] Error loading user: $e');
+      appLog('[ACCOUNT_MGMT] Error loading user: $e');
     }
   }
 
@@ -101,10 +103,10 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
     try {
       final isAvailable = await _biometricAuthService.canUseBiometric();
       if (mounted) {
-        print('Biometric available: $isAvailable');
+        appLog('Biometric available: $isAvailable');
       }
     } catch (e) {
-      print('Error checking biometric: $e');
+      appLog('Error checking biometric: $e');
     }
   }
 
@@ -240,6 +242,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         // Delete all user-specific data
         await _certificateService.deleteCertificates(username: username);
         await _configManager.deleteConfig(username: username);
+        await DataEncryptionService().deleteKey(username);
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

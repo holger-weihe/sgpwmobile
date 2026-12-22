@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../models/auth_token.dart';
@@ -14,6 +13,8 @@ import 'certificate_service.dart';
 import 'database_service.dart';
 import 'data_encryption_service.dart';
 import 'browser_auth_service.dart';
+import 'tls_trust.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class SafeguardService {
   final String serverAddress;
@@ -21,7 +22,11 @@ class SafeguardService {
   final DatabaseService? databaseService;
   final DataEncryptionService? dataEncryptionService;
   final String? username; // Current logged-in user
-  
+
+  /// SHA-256 fingerprint of the appliance certificate the user chose to trust
+  /// (see TlsTrust). Null means only the OS trust store is accepted.
+  final String? pinnedCertSha256;
+
   static const platform = MethodChannel('com.example.sgpwmobile/tls');
   
   AuthToken? _currentToken;
@@ -37,26 +42,18 @@ class SafeguardService {
     this.databaseService,
     this.dataEncryptionService,
     this.username,
+    this.pinnedCertSha256,
   }) {
     _dio = _createDioClient();
   }
 
-  /// Create Dio client that accepts self-signed certificates
+  /// Create the default Dio client (verified TLS, optional certificate pin)
   Dio _createDioClient() {
-    final dio = Dio();
-    dio.options.connectTimeout = const Duration(seconds: 30);
-    dio.options.receiveTimeout = const Duration(seconds: 30);
-    
-    // Accept self-signed certificates
-    (dio.httpClientAdapter as dynamic).onHttpClientCreate = (HttpClient client) {
-      client.badCertificateCallback = (X509Certificate cert, String host, int port) {
-        print('[TLS] Accepting certificate for $host:$port');
-        return true;
-      };
-      return client;
-    };
-    
-    return dio;
+    return TlsTrust.createDio(
+      pinnedSha256: pinnedCertSha256,
+      timeout: const Duration(seconds: 30),
+      acceptAnyStatus: false,
+    );
   }
 
   /// Write certificate and key PEM strings to temporary files
@@ -76,9 +73,9 @@ class SafeguardService {
       final combined = '$keyPem\n$certPem';
       await combinedFile.writeAsString(combined);
       
-      print('[TLS] Wrote certificate to: ${certFile.path}');
-      print('[TLS] Wrote private key to: ${keyFile.path}');
-      print('[TLS] Wrote combined cert+key to: ${combinedFile.path}');
+      appLog('[TLS] Wrote certificate to: ${certFile.path}');
+      appLog('[TLS] Wrote private key to: ${keyFile.path}');
+      appLog('[TLS] Wrote combined cert+key to: ${combinedFile.path}');
       
       return {
         'certPath': certFile.path,
@@ -86,61 +83,8 @@ class SafeguardService {
         'combinedPath': combinedFile.path,
       };
     } catch (e) {
-      print('[TLS] Error writing temporary certificate files: $e');
+      appLog('[TLS] Error writing temporary certificate files: $e');
       rethrow;
-    }
-  }
-
-  /// Create Dio client with client certificate for mutual TLS
-  Future<Dio> _createDioClientWithClientCert(String certPath, String keyPath) async {
-    try {
-      print('[TLS] Configuring Dio client with client certificate via SecurityContext...');
-      
-      // Try using combined file if available (more compatible with some SSL implementations)
-      final tempDir = await getTemporaryDirectory();
-      final combinedPath = '${tempDir.path}/client_combined.pem';
-      
-      // Create a security context and load certificate and key into it
-      final context = SecurityContext.defaultContext;
-      try {
-        // Try loading combined file first
-        print('[TLS] Attempting to load combined certificate file: $combinedPath');
-        context.useCertificateChain(combinedPath);
-        context.usePrivateKey(combinedPath);
-        print('[TLS] Successfully loaded combined certificate and key');
-      } catch (e) {
-        print('[TLS] Combined file loading failed, trying separate files: $e');
-        // Fall back to separate cert and key
-        context.useCertificateChain(certPath);
-        context.usePrivateKey(keyPath);
-        print('[TLS] Successfully loaded separate certificate and key files');
-      }
-      
-      // Create HttpClient with the security context that has client cert
-      final HttpClient httpClient = HttpClient(context: context);
-      httpClient.badCertificateCallback = (X509Certificate cert, String host, int port) {
-        print('[TLS] Bypassing certificate verification for $host:$port');
-        return true;
-      };
-      httpClient.connectionTimeout = const Duration(seconds: 30);
-      
-      // Create Dio with custom HttpClientAdapter using the configured client
-      final dio = Dio();
-      dio.options.connectTimeout = const Duration(seconds: 30);
-      dio.options.receiveTimeout = const Duration(seconds: 30);
-      
-      // Apply the HttpClient with client certificate to Dio adapter
-      (dio.httpClientAdapter as dynamic).onHttpClientCreate = (HttpClient _) {
-        print('[TLS] Using HttpClient with client certificate for this request');
-        return httpClient;
-      };
-      
-      print('[TLS] Dio client configured for mutual TLS');
-      return dio;
-    } catch (e) {
-      print('[TLS] Error creating Dio client with cert: $e');
-      print('[TLS] Falling back to non-mutual TLS client');
-      return _createDioClient();
     }
   }
 
@@ -175,21 +119,21 @@ class SafeguardService {
   /// Since certificate proves identity, skip authorization code and request token directly
   Future<AuthToken> authenticateWithPkce() async {
     try {
-      print('[AUTH_PKCE] Starting OAuth2 PKCE authentication with cert-based client...');
+      appLog('[AUTH_PKCE] Starting OAuth2 PKCE authentication with cert-based client...');
       
       // Generate PKCE parameters
       final codeVerifier = _generateCodeVerifier();
       final codeChallenge = _generateCodeChallenge(codeVerifier);
-      print('[AUTH_PKCE] Generated code verifier (length: ${codeVerifier.length}) and challenge');
+      appLog('[AUTH_PKCE] Generated code verifier (length: ${codeVerifier.length}) and challenge');
       
       // With certificate-based auth, request token directly without authorization code step
       final apiToken = await _requestOAuth2Token(codeVerifier, codeChallenge);
-      print('[AUTH_PKCE] Got API token, expires at: ${apiToken.expiresAt}');
+      appLog('[AUTH_PKCE] Got API token, expires at: ${apiToken.expiresAt}');
       
       _currentToken = apiToken;
       return apiToken;
     } catch (e) {
-      print('[AUTH_PKCE] PKCE authentication failed: $e');
+      appLog('[AUTH_PKCE] PKCE authentication failed: $e');
       throw Exception('PKCE authentication failed: $e');
     }
   }
@@ -205,19 +149,19 @@ class SafeguardService {
 
       for (final url in possibleUrls) {
         try {
-          print('[AUTH_PKCE] Attempting token request to: $url');
+          appLog('[AUTH_PKCE] Attempting token request to: $url');
           final token = await _tryOAuth2TokenEndpoint(url, codeVerifier, codeChallenge);
-          print('[AUTH_PKCE] Successfully obtained token from $url');
+          appLog('[AUTH_PKCE] Successfully obtained token from $url');
           return token;
         } catch (e) {
-          print('[AUTH_PKCE] Token endpoint $url failed: $e');
+          appLog('[AUTH_PKCE] Token endpoint $url failed: $e');
           // Continue to next URL
         }
       }
       
       throw Exception('All OAuth2 token endpoints failed');
     } catch (e) {
-      print('[AUTH_PKCE] Error requesting OAuth2 token: $e');
+      appLog('[AUTH_PKCE] Error requesting OAuth2 token: $e');
       rethrow;
     }
   }
@@ -255,7 +199,7 @@ class SafeguardService {
 
     if (response['statusCode'] == 200) {
       final data = jsonDecode(response['body'] as String) as Map<String, dynamic>;
-      print('[AUTH_PKCE] Token response received (contains: ${data.keys.join(', ')})');
+      appLog('[AUTH_PKCE] Token response received (contains: ${data.keys.join(', ')})');
       return AuthToken.fromJson(data);
     } else {
       throw Exception(
@@ -275,24 +219,24 @@ class SafeguardService {
     required String password,
   }) async {
     try {
-      print('[AUTH_PASSWORD] Starting password authentication for user: $username on provider: $providerName ($rstsProviderId)');
+      appLog('[AUTH_PASSWORD] Starting password authentication for user: $username on provider: $providerName ($rstsProviderId)');
       
       // Step 1: Get RSTS token using password grant
       final rstsToken = await _requestRstsTokenWithPassword(rstsProviderId, username, password);
-      print('[AUTH_PASSWORD] ✓ Got RSTS token (${rstsToken.length} chars)');
+      appLog('[AUTH_PASSWORD] ✓ Got RSTS token (${rstsToken.length} chars)');
       
       // Step 2: Exchange RSTS token for Safeguard API token
       final apiToken = await _exchangeRstsTokenForApiToken(rstsToken);
-      print('[AUTH_PASSWORD] ✓ Got API token, expires at: ${apiToken.expiresAt}');
+      appLog('[AUTH_PASSWORD] ✓ Got API token, expires at: ${apiToken.expiresAt}');
       
       // Step 3: Verify token works
       await _verifyApiTokenWorks(apiToken.userToken);
-      print('[AUTH_PASSWORD] ✓ Token verified successfully');
+      appLog('[AUTH_PASSWORD] ✓ Token verified successfully');
       
       _currentToken = apiToken;
       return apiToken;
     } catch (e) {
-      print('[AUTH_PASSWORD] ✗ Password authentication failed: $e');
+      appLog('[AUTH_PASSWORD] ✗ Password authentication failed: $e');
       throw Exception('Password authentication failed: $e');
     }
   }
@@ -306,21 +250,11 @@ class SafeguardService {
   ) async {
     try {
       final rstsUrl = _getServerUrl('/RSTS/oauth2/token');
-      print('[RSTS] Requesting token from: $rstsUrl');
-      print('[RSTS] RstsProviderId: $rstsProviderId, Username: $username');
+      appLog('[RSTS] Requesting token from: $rstsUrl');
+      appLog('[RSTS] RstsProviderId: $rstsProviderId, Username: $username');
       
-      // Create HTTP client that accepts self-signed certificates
-      final httpClient = HttpClient();
-      httpClient.badCertificateCallback = (cert, host, port) => true;
-      
-      // Create Dio instance with relaxed SSL validation
-      final dio = Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 15),
-        validateStatus: (status) => status != null,
-      ));
-      
-      dio.httpClientAdapter = IOHttpClientAdapter(createHttpClient: () => httpClient);
+      // Verified TLS: system trust store, or the user-pinned appliance certificate
+      final dio = TlsTrust.createDio(pinnedSha256: pinnedCertSha256);
 
       final body = {
         'grant_type': 'password',
@@ -333,7 +267,7 @@ class SafeguardService {
           .map((e) => '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}')
           .join('&');
 
-      print('[RSTS] Sending password grant request...');
+      appLog('[RSTS] Sending password grant request...');
       final response = await dio.post(
         rstsUrl,
         data: formBody,
@@ -346,19 +280,19 @@ class SafeguardService {
         ),
       );
 
-      print('[RSTS] Response status: ${response.statusCode}');
+      appLog('[RSTS] Response status: ${response.statusCode}');
       
       if (response.statusCode == 200) {
         final data = response.data as Map<String, dynamic>;
         final token = data['access_token'] as String?;
         if (token != null && token.isNotEmpty) {
-          print('[RSTS] ✓ Token obtained (${token.length} chars)');
+          appLog('[RSTS] ✓ Token obtained (${token.length} chars)');
           return token;
         }
         throw Exception('Response does not contain access_token');
       } else if (response.statusCode == 400) {
         final errorBody = response.data.toString();
-        print('[RSTS] ✗ 400 Bad Request: $errorBody');
+        appLog('[RSTS] ✗ 400 Bad Request: $errorBody');
         if (errorBody.contains('invalid_grant')) {
           throw Exception(
             'Invalid credentials or Resource Owner Grant is disabled on the appliance. '
@@ -372,7 +306,7 @@ class SafeguardService {
         );
       }
     } on DioException catch (e) {
-      print('[RSTS] ✗ DioException: $e');
+      appLog('[RSTS] ✗ DioException: $e');
       if (e.response?.statusCode == 400) {
         final errorBody = e.response?.data.toString() ?? '';
         if (errorBody.contains('invalid_grant')) {
@@ -384,7 +318,7 @@ class SafeguardService {
       }
       rethrow;
     } catch (e) {
-      print('[RSTS] ✗ Error: $e');
+      appLog('[RSTS] ✗ Error: $e');
       rethrow;
     }
   }
@@ -392,7 +326,7 @@ class SafeguardService {
   /// Set browser authentication data captured from WebView
   void setBrowserAuthData(BrowserAuthData? authData) {
     _browserAuthData = authData;
-    print('[AUTH] Browser auth data set: ${authData?.method}');
+    appLog('[AUTH] Browser auth data set: ${authData?.method}');
   }
 
   /// Set API token from password authentication for use in API requests
@@ -400,9 +334,9 @@ class SafeguardService {
   void setPasswordAuthToken(AuthToken? token) {
     _passwordAuthToken = token;
     if (token != null) {
-      print('[AUTH] Password auth token set (expires: ${token.expiresAt})');
+      appLog('[AUTH] Password auth token set (expires: ${token.expiresAt})');
     } else {
-      print('[AUTH] Password auth token cleared');
+      appLog('[AUTH] Password auth token cleared');
     }
   }
 
@@ -410,11 +344,11 @@ class SafeguardService {
   /// Falls back to certificate-based PKCE if browser auth fails
   Future<AuthToken?> authenticateWithBrowserOrPkce() async {
     try {
-      print('[AUTH] Starting hybrid authentication (browser -> PKCE fallback)');
+      appLog('[AUTH] Starting hybrid authentication (browser -> PKCE fallback)');
       
       // First, try using saved browser authentication
       if (_browserAuthData != null && _browserAuthData!.isValid && !_browserAuthData!.isExpired) {
-        print('[AUTH] Using cached browser auth: ${_browserAuthData!.method}');
+        appLog('[AUTH] Using cached browser auth: ${_browserAuthData!.method}');
         final token = await _authenticateWithBrowserData(_browserAuthData!);
         if (token != null) {
           _currentToken = token;
@@ -426,7 +360,7 @@ class SafeguardService {
       final browserAuthService = BrowserAuthService();
       final savedAuth = await browserAuthService.getSavedAuthData();
       if (savedAuth != null && savedAuth.isValid && !savedAuth.isExpired) {
-        print('[AUTH] Using saved browser auth: ${savedAuth.method}');
+        appLog('[AUTH] Using saved browser auth: ${savedAuth.method}');
         _browserAuthData = savedAuth;
         final token = await _authenticateWithBrowserData(savedAuth);
         if (token != null) {
@@ -436,11 +370,11 @@ class SafeguardService {
       }
       
       // Fall back to PKCE with certificates
-      print('[AUTH] Browser auth failed, falling back to PKCE');
+      appLog('[AUTH] Browser auth failed, falling back to PKCE');
       final token = await authenticateWithPkce();
       return token;
     } catch (e) {
-      print('[AUTH] Hybrid authentication failed: $e');
+      appLog('[AUTH] Hybrid authentication failed: $e');
       return null;
     }
   }
@@ -448,66 +382,66 @@ class SafeguardService {
   /// Authenticate using captured browser credentials
   Future<AuthToken?> _authenticateWithBrowserData(BrowserAuthData browserAuth) async {
     try {
-      print('[AUTH_BROWSER] Attempting authentication with ${browserAuth.method}');
+      appLog('[AUTH_BROWSER] Attempting authentication with ${browserAuth.method}');
       
       // **NEW PATH**: rSTS token from WebView browser auth
       if (browserAuth.method == 'webview_rsts_token' && browserAuth.token != null && browserAuth.token!.isNotEmpty) {
-        print('[AUTH_BROWSER] 🔐 Got rSTS token from browser authentication (${browserAuth.token!.length} chars)');
-        print('[AUTH_BROWSER] Exchanging rSTS token for SPP API token...');
+        appLog('[AUTH_BROWSER] 🔐 Got rSTS token from browser authentication (${browserAuth.token!.length} chars)');
+        appLog('[AUTH_BROWSER] Exchanging rSTS token for SPP API token...');
         try {
           final token = await _exchangeRstsTokenForApiToken(browserAuth.token!);
-          print('[AUTH_BROWSER] ✅ Successfully exchanged rSTS token for API token');
+          appLog('[AUTH_BROWSER] ✅ Successfully exchanged rSTS token for API token');
           return token;
         } catch (e) {
-          print('[AUTH_BROWSER] ❌ Failed to exchange rSTS token: $e');
-          print('[AUTH_BROWSER] Falling back to certificate authentication...');
+          appLog('[AUTH_BROWSER] ❌ Failed to exchange rSTS token: $e');
+          appLog('[AUTH_BROWSER] Falling back to certificate authentication...');
           return null; // Fall back to certificates
         }
       }
       
       // **EXISTING PATH**: OAuth token captured directly (if any)
       if (browserAuth.token != null && browserAuth.token!.isNotEmpty && browserAuth.method != 'webview_session') {
-        print('[AUTH_BROWSER] OAuth token captured (${browserAuth.token!.length} chars), validating token...');
+        appLog('[AUTH_BROWSER] OAuth token captured (${browserAuth.token!.length} chars), validating token...');
         final token = await _validateBrowserToken(browserAuth.token!);
         if (token != null) {
-          print('[AUTH_BROWSER] ✓ Token validation successful');
+          appLog('[AUTH_BROWSER] ✓ Token validation successful');
           return token;
         }
-        print('[AUTH_BROWSER] Token validation failed');
+        appLog('[AUTH_BROWSER] Token validation failed');
       }
       
       // **FALLBACK**: WebView session only (without rSTS token)
       if (browserAuth.method == 'webview_session') {
-        print('[AUTH_BROWSER] ⚠️ WebView session detected (no OAuth token available)');
-        print('[AUTH_BROWSER] ℹ️ WebView cookies are isolated on Android and cannot be used by HTTP client');
-        print('[AUTH_BROWSER] ℹ️ Certificate-based authentication is required');
+        appLog('[AUTH_BROWSER] ⚠️ WebView session detected (no OAuth token available)');
+        appLog('[AUTH_BROWSER] ℹ️ WebView cookies are isolated on Android and cannot be used by HTTP client');
+        appLog('[AUTH_BROWSER] ℹ️ Certificate-based authentication is required');
         return null;
       }
       
       // **FALLBACK**: OAuth code exchange (if captured)
       if (browserAuth.oauthCode != null && browserAuth.oauthCode!.isNotEmpty) {
-        print('[AUTH_BROWSER] Exchanging OAuth code...');
+        appLog('[AUTH_BROWSER] Exchanging OAuth code...');
         final token = await _exchangeOAuthCode(browserAuth.oauthCode!, browserAuth.sessionId);
         if (token != null) {
-          print('[AUTH_BROWSER] ✓ OAuth exchange successful');
+          appLog('[AUTH_BROWSER] ✓ OAuth exchange successful');
           return token;
         }
       }
       
       // **FALLBACK**: Try using cookies/session
       if (browserAuth.cookies != null && browserAuth.cookies!.isNotEmpty) {
-        print('[AUTH_BROWSER] Attempting session authentication with extracted cookies...');
+        appLog('[AUTH_BROWSER] Attempting session authentication with extracted cookies...');
         final token = await _authenticateWithCookies(browserAuth.cookies!);
         if (token != null) {
-          print('[AUTH_BROWSER] ✓ Session authentication successful');
+          appLog('[AUTH_BROWSER] ✓ Session authentication successful');
           return token;
         }
       }
       
-      print('[AUTH_BROWSER] ✗ Browser authentication not available - use certificates instead');
+      appLog('[AUTH_BROWSER] ✗ Browser authentication not available - use certificates instead');
       return null;
     } catch (e) {
-      print('[AUTH_BROWSER] Error: $e');
+      appLog('[AUTH_BROWSER] Error: $e');
       return null;
     }
   }
@@ -515,33 +449,33 @@ class SafeguardService {
   /// Try authenticating using WebView session (system cookies or extracted cookies)
   Future<AuthToken?> _tryWebViewSessionAuth() async {
     try {
-      print('[AUTH_BROWSER] Making request relying on WebView session...');
+      appLog('[AUTH_BROWSER] Making request relying on WebView session...');
       
       // If we have extracted cookies, use them explicitly
-      print('[AUTH_BROWSER] Checking for extracted cookies: ${_browserAuthData?.cookies}');
+      appLog('[AUTH_BROWSER] Checking for extracted cookies (present: ${_browserAuthData?.cookies != null})');
       if (_browserAuthData?.cookies != null && _browserAuthData!.cookies!.isNotEmpty && _browserAuthData!.cookies != 'webview-session-authenticated') {
         final cookieLength = _browserAuthData!.cookies!.length;
-        print('[AUTH_BROWSER] Found extracted cookies: $cookieLength bytes');
+        appLog('[AUTH_BROWSER] Found extracted cookies: $cookieLength bytes');
         
         // Check if cookies are meaningful (more than just whitespace)
         if (cookieLength > 5) {
-          print('[AUTH_BROWSER] Using explicit cookies from WebView extraction');
+          appLog('[AUTH_BROWSER] Using explicit cookies from WebView extraction');
           final token = await _authenticateWithCookies(_browserAuthData!.cookies!);
           if (token != null) {
-            print('[AUTH_BROWSER] ✓ Authentication succeeded with extracted cookies');
+            appLog('[AUTH_BROWSER] ✓ Authentication succeeded with extracted cookies');
             return token;
           }
-          print('[AUTH_BROWSER] ✗ Authentication failed even with extracted cookies');
+          appLog('[AUTH_BROWSER] ✗ Authentication failed even with extracted cookies');
         } else {
-          print('[AUTH_BROWSER] ⚠️ Extracted cookies too small ($cookieLength bytes) - likely HttpOnly, cannot send via Cookie header');
-          print('[AUTH_BROWSER] ℹ️ ANDROID LIMITATION: WebView session cookies isolated from system HTTP client');
+          appLog('[AUTH_BROWSER] ⚠️ Extracted cookies too small ($cookieLength bytes) - likely HttpOnly, cannot send via Cookie header');
+          appLog('[AUTH_BROWSER] ℹ️ ANDROID LIMITATION: WebView session cookies isolated from system HTTP client');
         }
       } else {
-        print('[AUTH_BROWSER] ⚠️ No meaningful cookies extracted (HttpOnly cookies not accessible to JavaScript)');
+        appLog('[AUTH_BROWSER] ⚠️ No meaningful cookies extracted (HttpOnly cookies not accessible to JavaScript)');
       }
       
       // Otherwise, rely on system HTTP client having access to system cookies
-      print('[AUTH_BROWSER] Making unauthenticated request to rely on system cookies...');
+      appLog('[AUTH_BROWSER] Making unauthenticated request to rely on system cookies...');
       
       // Try to get /Me endpoint without explicit credentials
       // Dio should automatically send cookies from system cookie jar
@@ -555,11 +489,11 @@ class SafeguardService {
         ),
       );
       
-      print('[AUTH_BROWSER] /Me response status: ${response.statusCode}');
+      appLog('[AUTH_BROWSER] /Me response status: ${response.statusCode}');
       
       if (response.statusCode == 200) {
         // User is authenticated, try to exchange for a real token
-        print('[AUTH_BROWSER] ✓ User is authenticated via system cookies');
+        appLog('[AUTH_BROWSER] ✓ User is authenticated via system cookies');
         
         // Try to get a token via OAuth or other means
         // For now, return a marker that indicates successful auth
@@ -579,17 +513,17 @@ class SafeguardService {
           );
           
           if (tokenResponse.statusCode == 200) {
-            print('[AUTH_BROWSER] ✓ Token obtained from OAuth endpoint');
+            appLog('[AUTH_BROWSER] ✓ Token obtained from OAuth endpoint');
             final tokenData = tokenResponse.data as Map<dynamic, dynamic>;
             return AuthToken.fromJson(Map<String, dynamic>.from(tokenData));
           }
         } catch (e) {
-          print('[AUTH_BROWSER] Could not get token from OAuth: $e');
+          appLog('[AUTH_BROWSER] Could not get token from OAuth: $e');
         }
         
         // If OAuth failed but /Me worked, that means session is valid
         // Return a marker token
-        print('[AUTH_BROWSER] Session valid but no token obtained, creating marker token');
+        appLog('[AUTH_BROWSER] Session valid but no token obtained, creating marker token');
         return AuthToken(
           userToken: 'webview-session-authenticated',
           status: 'Success',
@@ -599,17 +533,16 @@ class SafeguardService {
           expiresAt: DateTime.now().add(Duration(hours: 1)),
         );
       } else if (response.statusCode == 401) {
-        print('[AUTH_BROWSER] 401 Unauthorized - WebView session not valid or cookies not transmitted');
-        print('[AUTH_BROWSER] ⚠️ IMPORTANT: System HTTP client does not have access to WebView cookies');
-        print('[AUTH_BROWSER] This is expected on Android - WebView has isolated cookie storage');
+        appLog('[AUTH_BROWSER] 401 Unauthorized - WebView session not valid or cookies not transmitted');
+        appLog('[AUTH_BROWSER] ⚠️ IMPORTANT: System HTTP client does not have access to WebView cookies');
+        appLog('[AUTH_BROWSER] This is expected on Android - WebView has isolated cookie storage');
         return null;
       } else {
-        print('[AUTH_BROWSER] /Me returned ${response.statusCode}: ${response.statusMessage}');
-        print('[AUTH_BROWSER] Response: ${response.data}');
+        appLog('[AUTH_BROWSER] /Me returned ${response.statusCode}: ${response.statusMessage}');
         return null;
       }
     } catch (e) {
-      print('[AUTH_BROWSER] WebView session auth error: $e');
+      appLog('[AUTH_BROWSER] WebView session auth error: $e');
       return null;
     }
   }
@@ -618,7 +551,7 @@ class SafeguardService {
   /// Validate a token with the Safeguard API
   Future<AuthToken?> _validateBrowserToken(String token) async {
     try {
-      print('[AUTH_BROWSER] Validating OAuth token (${token.length} chars)...');
+      appLog('[AUTH_BROWSER] Validating OAuth token (${token.length} chars)...');
       
       // First, treat the JWT token as the auth token
       // Create a temporary AuthToken from the raw JWT
@@ -638,7 +571,7 @@ class SafeguardService {
         );
         
         if (response.statusCode == 200) {
-          print('[AUTH_BROWSER] ✓ Token is valid - /Me endpoint authenticated successfully');
+          appLog('[AUTH_BROWSER] ✓ Token is valid - /Me endpoint authenticated successfully');
           // Token works! Create an AuthToken from it
           // The JWT itself IS the token we need
           return AuthToken(
@@ -650,18 +583,18 @@ class SafeguardService {
             expiresAt: DateTime.now().add(Duration(hours: 24)),
           );
         } else if (response.statusCode == 401) {
-          print('[AUTH_BROWSER] Token validation failed: 401 Unauthorized');
+          appLog('[AUTH_BROWSER] Token validation failed: 401 Unauthorized');
           return null;
         } else {
-          print('[AUTH_BROWSER] Token validation error: ${response.statusCode} ${response.statusMessage}');
+          appLog('[AUTH_BROWSER] Token validation error: ${response.statusCode} ${response.statusMessage}');
         }
       } catch (e) {
-        print('[AUTH_BROWSER] Error validating token: $e');
+        appLog('[AUTH_BROWSER] Error validating token: $e');
       }
       
       return null;
     } catch (e) {
-      print('[AUTH_BROWSER] Token validation error: $e');
+      appLog('[AUTH_BROWSER] Token validation error: $e');
       return null;
     }
   }
@@ -686,7 +619,7 @@ class SafeguardService {
         return AuthToken.fromJson(response.data);
       }
     } catch (e) {
-      print('[AUTH_BROWSER] OAuth exchange error: $e');
+      appLog('[AUTH_BROWSER] OAuth exchange error: $e');
     }
     
     return null;
@@ -710,7 +643,7 @@ class SafeguardService {
         return AuthToken.fromJson(response.data);
       }
     } catch (e) {
-      print('[AUTH_BROWSER] Cookie authentication error: $e');
+      appLog('[AUTH_BROWSER] Cookie authentication error: $e');
     }
     
     return null;
@@ -747,18 +680,18 @@ class SafeguardService {
   Future<AuthToken> authenticate({String? usernameParam}) async {
     try {
       final authUsername = usernameParam ?? username;
-      print('[AUTH] Starting authentication process for user: $authUsername');
+      appLog('[AUTH] Starting authentication process for user: $authUsername');
       
       // PRIMARY: Try browser authentication first (from captured browser login)
-      print('[AUTH] Checking for browser authentication data...');
+      appLog('[AUTH] Checking for browser authentication data...');
       
       // Try using cached browser auth
       if (_browserAuthData != null && _browserAuthData!.isValid && !_browserAuthData!.isExpired) {
-        print('[AUTH] Using cached browser auth: ${_browserAuthData!.method}');
+        appLog('[AUTH] Using cached browser auth: ${_browserAuthData!.method}');
         final token = await _authenticateWithBrowserData(_browserAuthData!);
         if (token != null) {
           _currentToken = token;
-          print('[AUTH] ✓ Browser authentication successful');
+          appLog('[AUTH] ✓ Browser authentication successful');
           return token;
         }
       }
@@ -767,23 +700,23 @@ class SafeguardService {
       final browserAuthService = BrowserAuthService();
       final savedAuth = await browserAuthService.getSavedAuthData();
       if (savedAuth != null && savedAuth.isValid && !savedAuth.isExpired) {
-        print('[AUTH] Using saved browser auth: ${savedAuth.method}');
+        appLog('[AUTH] Using saved browser auth: ${savedAuth.method}');
         _browserAuthData = savedAuth;
         final token = await _authenticateWithBrowserData(savedAuth);
         if (token != null) {
           _currentToken = token;
-          print('[AUTH] ✓ Browser authentication successful');
+          appLog('[AUTH] ✓ Browser authentication successful');
           return token;
         }
       }
       
-      print('[AUTH] Browser auth not available or failed, attempting certificate-based auth...');
+      appLog('[AUTH] Browser auth not available or failed, attempting certificate-based auth...');
       
       // FALLBACK: Use certificate-based authentication if available
       // Load certificate and key from storage (may be per-user or global)
       final cert = await certificateService.getCertificate(username: authUsername);
       final key = await certificateService.getPrivateKey(username: authUsername);
-      print('[AUTH] Certificate loaded - Cert: ${cert != null}, Key: ${key != null}');
+      appLog('[AUTH] Certificate loaded - Cert: ${cert != null}, Key: ${key != null}');
       
       if (cert == null || key == null) {
         throw Exception(
@@ -795,34 +728,34 @@ class SafeguardService {
       }
 
       // Set up mutual TLS by writing certs to temp files
-      print('[AUTH] Setting up mutual TLS with client certificate...');
+      appLog('[AUTH] Setting up mutual TLS with client certificate...');
       final paths = await _writeCertificatesToTempFiles(cert, key);
       _certPath = paths['certPath'];
       _keyPath = paths['keyPath'];
-      print('[AUTH] Certificates ready for native TLS');
+      appLog('[AUTH] Certificates ready for native TLS');
       
       // Try OAuth2 PKCE flow first
       try {
-        print('[AUTH] Attempting OAuth2 PKCE authentication...');
+        appLog('[AUTH] Attempting OAuth2 PKCE authentication...');
         return await authenticateWithPkce();
       } catch (e) {
-        print('[AUTH] PKCE auth failed, falling back to certificate-based auth: $e');
+        appLog('[AUTH] PKCE auth failed, falling back to certificate-based auth: $e');
         // Fallback to certificate-based authentication
         // Step 1: Get rSTS token using certificate-based mutual TLS
-        print('[AUTH] Requesting rSTS token from ${_getServerUrl('/RSTS/oauth2/token')}');
+        appLog('[AUTH] Requesting rSTS token from ${_getServerUrl('/RSTS/oauth2/token')}');
         final rStsToken = await _getRstsToken();
-        print('[AUTH] Got rSTS token (length: ${rStsToken.length})');
+        appLog('[AUTH] Got rSTS token (length: ${rStsToken.length})');
         
         // Step 2: Exchange for SPP API token
-        print('[AUTH] Exchanging rSTS token for API token...');
+        appLog('[AUTH] Exchanging rSTS token for API token...');
         final apiToken = await _exchangeRstsTokenForApiToken(rStsToken);
-        print('[AUTH] Got API token, expires at: ${apiToken.expiresAt}');
+        appLog('[AUTH] Got API token, expires at: ${apiToken.expiresAt}');
         
         _currentToken = apiToken;
         return apiToken;
       }
     } catch (e) {
-      print('[AUTH] Authentication failed: $e');
+      appLog('[AUTH] Authentication failed: $e');
       throw Exception('Authentication failed: $e');
     }
   }
@@ -840,7 +773,7 @@ class SafeguardService {
         throw Exception('Certificate paths not set. Call authenticate first.');
       }
 
-      print('[NATIVE_TLS] Calling native method channel for $method request to $url');
+      appLog('[NATIVE_TLS] Calling native method channel for $method request to $url');
 
       final result = await platform.invokeMethod<Map<dynamic, dynamic>>(
         'makeHttpsRequest',
@@ -851,6 +784,7 @@ class SafeguardService {
           'headers': headers,
           'certPath': _certPath,
           'keyPath': _keyPath,
+          'pinnedSha256': pinnedCertSha256,
           'timeout': timeout,
         },
       );
@@ -859,7 +793,7 @@ class SafeguardService {
         throw Exception('Native method returned null');
       }
 
-      print('[NATIVE_TLS] Native request successful, status: ${result['statusCode']}');
+      appLog('[NATIVE_TLS] Native request successful, status: ${result['statusCode']}');
 
       return {
         'statusCode': result['statusCode'] as int,
@@ -867,10 +801,10 @@ class SafeguardService {
         'headers': (result['headers'] as Map<dynamic, dynamic>?)?.cast<String, String>() ?? {},
       };
     } on PlatformException catch (e) {
-      print('[NATIVE_TLS] Platform exception: ${e.code} - ${e.message}');
+      appLog('[NATIVE_TLS] Platform exception: ${e.code} - ${e.message}');
       throw Exception('Native TLS error: ${e.message}');
     } catch (e) {
-      print('[NATIVE_TLS] Exception during native request: $e');
+      appLog('[NATIVE_TLS] Exception during native request: $e');
       throw Exception('Failed to make native HTTPS request: $e');
     }
   }
@@ -892,7 +826,7 @@ class SafeguardService {
         .join('&');
 
     try {
-      print('[AUTH] Sending rSTS token request via native Android TLS to: $url');
+      appLog('[AUTH] Sending rSTS token request via native Android TLS to: $url');
       
       final headers = {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -907,9 +841,9 @@ class SafeguardService {
         body: formBody,
       );
 
-      print('[AUTH] rSTS response status: ${response['statusCode']}');
+      appLog('[AUTH] rSTS response status: ${response['statusCode']}');
       final responseBody = response['body'] as String;
-      print('[AUTH] rSTS response body: ${responseBody.substring(0, math.min(300, responseBody.length))}');
+      appLog('[AUTH] rSTS response received (${responseBody.length} chars)');
 
       if (response['statusCode'] == 200) {
         final data = jsonDecode(responseBody) as Map<String, dynamic>;
@@ -917,7 +851,7 @@ class SafeguardService {
         if (accessToken == null) {
           throw Exception('No access token in response');
         }
-        print('[AUTH] Successfully got rSTS token');
+        appLog('[AUTH] Successfully got rSTS token');
         return accessToken;
       } else {
         throw Exception(
@@ -925,7 +859,7 @@ class SafeguardService {
         );
       }
     } catch (e) {
-      print('[AUTH] Exception during rSTS request: $e');
+      appLog('[AUTH] Exception during rSTS request: $e');
       throw Exception('Failed to get rSTS token: $e');
     }
   }
@@ -935,24 +869,14 @@ class SafeguardService {
   Future<AuthToken> _exchangeRstsTokenForApiToken(String rStsToken) async {
     try {
       final url = _getServerUrl('/service/core/v4/Token/LoginResponse');
-      print('[API_TOKEN] Exchanging RSTS token at: $url');
+      appLog('[API_TOKEN] Exchanging RSTS token at: $url');
       
-      // Create HTTP client that accepts self-signed certificates
-      final httpClient = HttpClient();
-      httpClient.badCertificateCallback = (cert, host, port) => true;
-      
-      // Create Dio instance with relaxed SSL validation
-      final dio = Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 15),
-        validateStatus: (status) => status != null,
-      ));
-      
-      dio.httpClientAdapter = IOHttpClientAdapter(createHttpClient: () => httpClient);
+      // Verified TLS: system trust store, or the user-pinned appliance certificate
+      final dio = TlsTrust.createDio(pinnedSha256: pinnedCertSha256);
       
       final body = {'StsAccessToken': rStsToken};
 
-      print('[API_TOKEN] Sending token exchange request...');
+      appLog('[API_TOKEN] Sending token exchange request...');
       final response = await dio.post(
         url,
         data: jsonEncode(body),
@@ -965,11 +889,11 @@ class SafeguardService {
         ),
       );
 
-      print('[API_TOKEN] Response status: ${response.statusCode}');
+      appLog('[API_TOKEN] Response status: ${response.statusCode}');
       
       if (response.statusCode == 200) {
         final data = response.data as Map<String, dynamic>;
-        print('[API_TOKEN] ✓ Exchanged successfully, token expires at: ${data['UserTokenExpirationDate']}');
+        appLog('[API_TOKEN] ✓ Exchanged successfully, token expires at: ${data['UserTokenExpirationDate']}');
         return AuthToken.fromJson(data);
       } else {
         throw Exception(
@@ -977,10 +901,10 @@ class SafeguardService {
         );
       }
     } on DioException catch (e) {
-      print('[API_TOKEN] ✗ DioException: $e');
+      appLog('[API_TOKEN] ✗ DioException: $e');
       throw Exception('Failed to exchange for API token: $e');
     } catch (e) {
-      print('[API_TOKEN] ✗ Error: $e');
+      appLog('[API_TOKEN] ✗ Error: $e');
       throw Exception('Failed to exchange for API token: $e');
     }
   }
@@ -990,22 +914,12 @@ class SafeguardService {
   Future<void> _verifyApiTokenWorks(String apiToken) async {
     try {
       final url = _getServerUrl('/service/core/v4/Me');
-      print('[VERIFY] Verifying API token at: $url');
+      appLog('[VERIFY] Verifying API token at: $url');
       
-      // Create HTTP client that accepts self-signed certificates
-      final httpClient = HttpClient();
-      httpClient.badCertificateCallback = (cert, host, port) => true;
+      // Verified TLS: system trust store, or the user-pinned appliance certificate
+      final dio = TlsTrust.createDio(pinnedSha256: pinnedCertSha256);
       
-      // Create Dio instance with relaxed SSL validation
-      final dio = Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 15),
-        validateStatus: (status) => status != null,
-      ));
-      
-      dio.httpClientAdapter = IOHttpClientAdapter(createHttpClient: () => httpClient);
-      
-      print('[VERIFY] Making request with API token...');
+      appLog('[VERIFY] Making request with API token...');
       final response = await dio.get(
         url,
         options: Options(
@@ -1017,22 +931,22 @@ class SafeguardService {
         ),
       );
 
-      print('[VERIFY] Response status: ${response.statusCode}');
+      appLog('[VERIFY] Response status: ${response.statusCode}');
       
       if (response.statusCode == 200) {
         final data = response.data as Map<String, dynamic>;
         final displayName = data['DisplayName'] ?? 'Unknown';
-        print('[VERIFY] ✓ Token verified! User: $displayName');
+        appLog('[VERIFY] ✓ Token verified! User: $displayName');
       } else {
         throw Exception(
           'Token verification failed (${response.statusCode}): ${response.data}',
         );
       }
     } on DioException catch (e) {
-      print('[VERIFY] ✗ DioException: $e');
+      appLog('[VERIFY] ✗ DioException: $e');
       throw Exception('Token verification failed: $e');
     } catch (e) {
-      print('[VERIFY] ✗ Error: $e');
+      appLog('[VERIFY] ✗ Error: $e');
       throw Exception('Token verification failed: $e');
     }
   }
@@ -1069,28 +983,18 @@ class SafeguardService {
       }
 
       // Use Dio for password auth (accepts self-signed), native HTTPS for certificate auth
-      print('[API] Executing ${request.method.value.toUpperCase()} request to $url');
+      appLog('[API] Executing ${request.method.value.toUpperCase()} request to $url');
       final authType = _passwordAuthToken != null ? 'password auth' : 'certificate auth';
-      print('[API] Using $authType token');
-      print('[API] Authorization header: Bearer ${token.userToken.substring(0, math.min(50, token.userToken.length))}...');
-      print('[API] Headers: $headers');
+      appLog('[API] Using $authType token');
       
       final isPasswordAuth = _passwordAuthToken != null;
       
       if (isPasswordAuth) {
         // For password auth, use Dio with self-signed cert acceptance
-        print('[API] Using Dio HTTP client for password auth token');
+        appLog('[API] Using Dio HTTP client for password auth token');
         
-        final httpClient = HttpClient();
-        httpClient.badCertificateCallback = (cert, host, port) => true;
-        
-        final dio = Dio(BaseOptions(
-          connectTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(seconds: 15),
-          validateStatus: (status) => status != null,
-        ));
-        
-        dio.httpClientAdapter = IOHttpClientAdapter(createHttpClient: () => httpClient);
+        // Verified TLS: system trust store, or the user-pinned appliance certificate
+        final dio = TlsTrust.createDio(pinnedSha256: pinnedCertSha256);
         
         late Response<String> response;
         
@@ -1106,9 +1010,9 @@ class SafeguardService {
           throw Exception('Unsupported HTTP method: ${request.method}');
         }
         
-        print('[API] Response status: ${response.statusCode}');
+        appLog('[API] Response status: ${response.statusCode}');
         final responseBody = response.data ?? '';
-        print('[API] Response body (first 200 chars): ${responseBody.substring(0, math.min(200, responseBody.length))}');
+        appLog('[API] Response body length: ${responseBody.length}');
         
         final isSuccess = response.statusCode != null && response.statusCode! >= 200 && response.statusCode! < 300;
         
@@ -1120,7 +1024,7 @@ class SafeguardService {
         );
       } else {
         // For certificate auth, use native HTTPS
-        print('[API] Using native HTTPS for certificate auth token');
+        appLog('[API] Using native HTTPS for certificate auth token');
         
         final response = await _makeNativeHttpsRequest(
           url: url,
@@ -1129,8 +1033,8 @@ class SafeguardService {
           body: body,
         );
         
-        print('[API] Response status: ${response['statusCode']}');
-        print('[API] Response body (first 200 chars): ${(response['body'] as String).substring(0, math.min(200, (response['body'] as String).length))}');
+        appLog('[API] Response status: ${response['statusCode']}');
+        appLog('[API] Response body length: ${(response['body'] as String).length}');
 
         final isSuccess = response['statusCode'] >= 200 && response['statusCode'] < 300;
         
@@ -1156,11 +1060,11 @@ class SafeguardService {
     try {
       final cert = await certificateService.getCertificate();
       final key = await certificateService.getPrivateKey();
-      print('[DEBUG] Certificate loaded - Cert: ${cert != null}, Key: ${key != null}');
-      if (cert != null) print('[DEBUG] Cert length: ${cert.length}');
-      if (key != null) print('[DEBUG] Key length: ${key.length}');
+      appLog('[DEBUG] Certificate loaded - Cert: ${cert != null}, Key: ${key != null}');
+      if (cert != null) appLog('[DEBUG] Cert length: ${cert.length}');
+      if (key != null) appLog('[DEBUG] Key length: ${key.length}');
     } catch (e) {
-      print('[DEBUG] Error checking certificate: $e');
+      appLog('[DEBUG] Error checking certificate: $e');
     }
   }
 
@@ -1183,7 +1087,7 @@ class SafeguardService {
         foldersEndpoint = '/service/core/v4/Me/Folders';
       }
 
-      print('[FOLDERS] Fetching folders from $foldersEndpoint');
+      appLog('[FOLDERS] Fetching folders from $foldersEndpoint');
       
       final response = await executeApiRequest(
         ApiRequest(
@@ -1193,7 +1097,7 @@ class SafeguardService {
       );
 
       if (!response.isSuccess) {
-        print('[FOLDERS] Failed to fetch folders: ${response.errorMessage}');
+        appLog('[FOLDERS] Failed to fetch folders: ${response.errorMessage}');
         return {};
       }
 
@@ -1206,16 +1110,16 @@ class SafeguardService {
             final folderId = folder['Id']?.toString();
             if (folderId != null) {
               foldersMap[folderId] = folder;
-              print('[FOLDERS] Found folder: ${folder['FolderName']} (ID: $folderId)');
+              appLog('[FOLDERS] Found folder: ${folder['FolderName']} (ID: $folderId)');
             }
           }
         }
       }
 
-      print('[FOLDERS] Fetched ${foldersMap.length} folders');
+      appLog('[FOLDERS] Fetched ${foldersMap.length} folders');
       return foldersMap;
     } catch (e) {
-      print('[FOLDERS] Error fetching folders: $e');
+      appLog('[FOLDERS] Error fetching folders: $e');
       return {};
     }
   }
@@ -1237,9 +1141,8 @@ class SafeguardService {
     try {
       final isPasswordAuth = _passwordAuthToken != null;
       final authType = isPasswordAuth ? 'PASSWORD' : 'CERTIFICATE';
-      final tokenPreview = token.userToken.length > 30 ? token.userToken.substring(0, 30) : token.userToken;
-      print('[ACCOUNTS] 📤 Using $authType auth token: $tokenPreview...');
-      print('[ACCOUNTS] Fetching account data from /service/core/v4/Me');
+      appLog('[ACCOUNTS] 📤 Using $authType auth token');
+      appLog('[ACCOUNTS] Fetching account data from /service/core/v4/Me');
       
       // First, get the current user info to check what's available
       final userResponse = await executeApiRequest(
@@ -1254,9 +1157,9 @@ class SafeguardService {
       }
 
       final userData = jsonDecode(userResponse.body) as Map<String, dynamic>;
-      print('[ACCOUNTS] User data keys: ${userData.keys.toList()}');
-      print('[ACCOUNTS] User ID from API: ${userData['Id'] ?? userData['UserId'] ?? userData['UserName'] ?? "UNKNOWN"}');
-      print('[ACCOUNTS] User DisplayName from API: ${userData['DisplayName'] ?? userData['Name'] ?? "UNKNOWN"}');
+      appLog('[ACCOUNTS] User data keys: ${userData.keys.toList()}');
+      appLog('[ACCOUNTS] User ID from API: ${userData['Id'] ?? userData['UserId'] ?? userData['UserName'] ?? "UNKNOWN"}');
+      appLog('[ACCOUNTS] User DisplayName from API: ${userData['DisplayName'] ?? userData['Name'] ?? "UNKNOWN"}');
       
       // Extract tree from user preferences
       var treeData = _extractTreeFromPreferences(userData);
@@ -1275,7 +1178,7 @@ class SafeguardService {
 
       // If Accounts endpoint doesn't exist or doesn't have data, try EnterpriseAccounts
       if (!accountsResponse.isSuccess) {
-        print('[ACCOUNTS] /service/core/v4/Me/Accounts not available, trying EnterpriseAccounts');
+        appLog('[ACCOUNTS] /service/core/v4/Me/Accounts not available, trying EnterpriseAccounts');
         accountsEndpoint = '/service/core/v4/Me/EnterpriseAccounts';
         folderName = 'Enterprise Vault';
         accountsResponse = await executeApiRequest(
@@ -1290,7 +1193,7 @@ class SafeguardService {
         throw Exception('Neither Accounts nor EnterpriseAccounts endpoint available: ${accountsResponse.errorMessage}');
       }
 
-      print('[ACCOUNTS] Successfully fetched from $accountsEndpoint');
+      appLog('[ACCOUNTS] Successfully fetched from $accountsEndpoint');
       
       // Parse the response - handle both direct list and wrapped list scenarios
       final accountsData = jsonDecode(accountsResponse.body);
@@ -1306,10 +1209,10 @@ class SafeguardService {
         ) as List<dynamic>;
       }
 
-      print('[ACCOUNTS] Fetched ${accounts.length} accounts from $folderName');
+      appLog('[ACCOUNTS] Fetched ${accounts.length} accounts from $folderName');
       if (accounts.isNotEmpty) {
         final accountIds = accounts.take(5).map((a) => (a is Map ? a['Id'] ?? a['id'] : 'unknown')).toList();
-        print('[ACCOUNTS] Account IDs (first 5): $accountIds');
+        appLog('[ACCOUNTS] Account IDs (first 5): $accountIds');
       }
 
       return AccountsDataResponse(
@@ -1319,7 +1222,7 @@ class SafeguardService {
         treeData: treeData,
       );
     } catch (e) {
-      print('[ACCOUNTS] Error fetching account data: $e');
+      appLog('[ACCOUNTS] Error fetching account data: $e');
       throw Exception('Failed to fetch account data: $e');
     }
   }
@@ -1348,7 +1251,7 @@ class SafeguardService {
         passwordEndpoint = '/service/core/v4/Me/Accounts/$accountId/Password';
       }
 
-      print('[ACCOUNTS] Fetching password from $passwordEndpoint');
+      appLog('[ACCOUNTS] Fetching password from $passwordEndpoint');
       
       final response = await executeApiRequest(
         ApiRequest(
@@ -1358,12 +1261,11 @@ class SafeguardService {
       );
 
       if (!response.isSuccess) {
-        print('[ACCOUNTS] Failed to fetch password: ${response.errorMessage}');
+        appLog('[ACCOUNTS] Failed to fetch password: ${response.errorMessage}');
         return null;
       }
 
-      print('[ACCOUNTS] Password response body type: ${response.body.runtimeType}');
-      print('[ACCOUNTS] Password response (first 50 chars): ${response.body.substring(0, math.min(50, response.body.length))}');
+      appLog('[ACCOUNTS] Password response body type: ${response.body.runtimeType}');
       
       // The password endpoint returns either a plain string or a JSON object
       dynamic passwordData;
@@ -1377,17 +1279,17 @@ class SafeguardService {
       
       // Normalize to always return a Map with 'Password' key
       if (passwordData is String) {
-        print('[ACCOUNTS] Password response is a plain string, wrapping it');
+        appLog('[ACCOUNTS] Password response is a plain string, wrapping it');
         return {'Password': passwordData};
       } else if (passwordData is Map<String, dynamic>) {
-        print('[ACCOUNTS] Successfully fetched password data');
+        appLog('[ACCOUNTS] Successfully fetched password data');
         return passwordData;
       } else {
-        print('[ACCOUNTS] Unexpected password response type: ${passwordData.runtimeType}');
+        appLog('[ACCOUNTS] Unexpected password response type: ${passwordData.runtimeType}');
         return null;
       }
     } catch (e) {
-      print('[ACCOUNTS] Error fetching account password: $e');
+      appLog('[ACCOUNTS] Error fetching account password: $e');
       return null;
     }
   }
@@ -1408,14 +1310,14 @@ class SafeguardService {
   /// Store account tree structure in database for a user
   Future<void> storeAccountTree(List<AccountTree> accountTree, {String? usernameParam}) async {
     if (databaseService == null) {
-      print('[DB] DatabaseService not available, skipping account tree storage');
+      appLog('[DB] DatabaseService not available, skipping account tree storage');
       return;
     }
 
     try {
       final targetUsername = usernameParam ?? username;
       if (targetUsername == null) {
-        print('[DB] No username available for storing account tree');
+        appLog('[DB] No username available for storing account tree');
         return;
       }
 
@@ -1424,9 +1326,9 @@ class SafeguardService {
       
       // Insert new tree
       await databaseService!.insertAccountTreeNodes(accountTree);
-      print('[DB] Stored ${accountTree.length} account tree nodes for user $targetUsername');
+      appLog('[DB] Stored ${accountTree.length} account tree nodes for user $targetUsername');
     } catch (e) {
-      print('[DB] Error storing account tree: $e');
+      appLog('[DB] Error storing account tree: $e');
     }
   }
 
@@ -1436,14 +1338,14 @@ class SafeguardService {
     String? usernameParam,
   }) async {
     if (databaseService == null) {
-      print('[DB] DatabaseService not available, skipping account tree storage');
+      appLog('[DB] DatabaseService not available, skipping account tree storage');
       return;
     }
 
     try {
       final targetUsername = usernameParam ?? username;
       if (targetUsername == null) {
-        print('[DB] No username available for storing account tree');
+        appLog('[DB] No username available for storing account tree');
         return;
       }
 
@@ -1452,7 +1354,7 @@ class SafeguardService {
       
       await storeAccountTree(nodesList, usernameParam: targetUsername);
     } catch (e) {
-      print('[DB] Error storing account tree from response: $e');
+      appLog('[DB] Error storing account tree from response: $e');
     }
   }
 
@@ -1499,26 +1401,26 @@ class SafeguardService {
     DateTime? accountCreatedDate,
   }) async {
     if (databaseService == null || dataEncryptionService == null) {
-      print('[DB] Services not available, skipping password caching');
+      appLog('[DB] Services not available, skipping password caching');
       return;
     }
 
     try {
       final targetUsername = usernameParam ?? username;
-      print('[DB_CACHE] Starting password cache: accountId=$accountId, username=$targetUsername, accountExpirationDate=$accountExpirationDate');
+      appLog('[DB_CACHE] Starting password cache: accountId=$accountId, username=$targetUsername, accountExpirationDate=$accountExpirationDate');
       
       if (targetUsername == null) {
-        print('[DB_CACHE] ERROR: No username available for caching password');
+        appLog('[DB_CACHE] ERROR: No username available for caching password');
         return;
       }
 
       // Encrypt the password for this user
-      print('[DB_CACHE] Encrypting password for username=$targetUsername');
-      final encryptedPassword = dataEncryptionService!.encryptData(
+      appLog('[DB_CACHE] Encrypting password for username=$targetUsername');
+      final encryptedPassword = await dataEncryptionService!.encryptData(
         passwordValue,
         targetUsername,
       );
-      print('[DB_CACHE] Encrypted password length=${encryptedPassword.length}');
+      appLog('[DB_CACHE] Encrypted password length=${encryptedPassword.length}');
 
       // Set cache expiry based on account expiration:
       // - If account has no expiration date, cache indefinitely (expiresAt = null)
@@ -1538,13 +1440,13 @@ class SafeguardService {
         accountCreatedDate: accountCreatedDate,
       );
 
-      print('[DB_CACHE] Inserting into database: username=$targetUsername, accountId=$accountId, accountExpirationDate=$accountExpirationDate');
+      appLog('[DB_CACHE] Inserting into database: username=$targetUsername, accountId=$accountId, accountExpirationDate=$accountExpirationDate');
       // Store in database
       await databaseService!.insertCachedPassword(cachedPassword);
-      print('[DB_CACHE] ✅ Successfully cached password for account $accountId with username=$targetUsername');
+      appLog('[DB_CACHE] ✅ Successfully cached password for account $accountId with username=$targetUsername');
     } catch (e) {
-      print('[DB_CACHE] ❌ CRITICAL ERROR caching password for account $accountId: $e');
-      print('[DB_CACHE] Stack trace: $e');
+      appLog('[DB_CACHE] ❌ CRITICAL ERROR caching password for account $accountId: $e');
+      appLog('[DB_CACHE] Stack trace: $e');
       rethrow; // Re-throw so caller knows the cache failed
     }
   }
@@ -1556,33 +1458,33 @@ class SafeguardService {
     bool isOfflineMode = false,
   }) async {
     if (databaseService == null || dataEncryptionService == null) {
-      print('[DB_RETRIEVE] ❌ Services not available: db=${databaseService!=null}, encryption=${dataEncryptionService!=null}');
+      appLog('[DB_RETRIEVE] ❌ Services not available: db=${databaseService!=null}, encryption=${dataEncryptionService!=null}');
       return null;
     }
 
     try {
       final targetUsername = usernameParam ?? username;
-      print('[DB_RETRIEVE] Looking for cached password: accountId=$accountId, username=$targetUsername, param=$usernameParam, serviceUsername=$username, isOfflineMode=$isOfflineMode');
+      appLog('[DB_RETRIEVE] Looking for cached password: accountId=$accountId, username=$targetUsername, param=$usernameParam, serviceUsername=$username, isOfflineMode=$isOfflineMode');
       
       if (targetUsername == null) {
-        print('[DB_RETRIEVE] ❌ ERROR: No username available (param=$usernameParam, service=$username)');
+        appLog('[DB_RETRIEVE] ❌ ERROR: No username available (param=$usernameParam, service=$username)');
         return null;
       }
 
-      print('[DB_RETRIEVE] Calling databaseService.getCachedPassword($targetUsername, $accountId)');
+      appLog('[DB_RETRIEVE] Calling databaseService.getCachedPassword($targetUsername, $accountId)');
       final cached = await databaseService!.getCachedPassword(
         targetUsername,
         accountId,
       );
 
-      print('[DB_RETRIEVE] Database returned: cached=${cached != null ? "FOUND" : "NULL"}');
+      appLog('[DB_RETRIEVE] Database returned: cached=${cached != null ? "FOUND" : "NULL"}');
       
       if (cached == null) {
-        print('[DB_RETRIEVE] ❌ No cached password found in database for accountId=$accountId, username=$targetUsername');
+        appLog('[DB_RETRIEVE] ❌ No cached password found in database for accountId=$accountId, username=$targetUsername');
         return null;
       }
       
-      print('[DB_RETRIEVE] Found cached password entry: cachedAt=${cached.cachedAt}, expiresAt=${cached.expiresAt}, accountExpirationDate=${cached.accountExpirationDate}, hasEncrypted=${cached.encryptedPassword.isNotEmpty}');
+      appLog('[DB_RETRIEVE] Found cached password entry: cachedAt=${cached.cachedAt}, expiresAt=${cached.expiresAt}, accountExpirationDate=${cached.accountExpirationDate}, hasEncrypted=${cached.encryptedPassword.isNotEmpty}');
 
       // Check if the ACCOUNT itself is expired (based on account's ExpirationDate)
       // In offline mode, still show the password but with a warning
@@ -1590,7 +1492,7 @@ class SafeguardService {
       final isAccountExpired = cached.isAccountExpired;
       
       if (isAccountExpired && !isOfflineMode) {
-        print('[DB_RETRIEVE] ⏰ ACCOUNT EXPIRED for accountId=$accountId (account expires at ${cached.accountExpirationDate})');
+        appLog('[DB_RETRIEVE] ⏰ ACCOUNT EXPIRED for accountId=$accountId (account expires at ${cached.accountExpirationDate})');
         // Still decrypt password, but mark it as from an expired account
         // The UI will show a warning but still display the password
       }
@@ -1599,35 +1501,93 @@ class SafeguardService {
       // In offline mode, ignore cache expiry - use whatever cached data is available
       // In online mode, check if cache has expired
       if (cached.isExpired && !isOfflineMode) {
-        print('[DB_RETRIEVE] ⏰ CACHE EXPIRED for accountId=$accountId (cache expires at ${cached.expiresAt})');
+        appLog('[DB_RETRIEVE] ⏰ CACHE EXPIRED for accountId=$accountId (cache expires at ${cached.expiresAt})');
         return null;
       }
       
       if (cached.isExpired && isOfflineMode) {
-        print('[DB_RETRIEVE] ⏰ CACHE EXPIRED but in offline mode - using anyway for accountId=$accountId');
+        appLog('[DB_RETRIEVE] ⏰ CACHE EXPIRED but in offline mode - using anyway for accountId=$accountId');
       }
 
       // Decrypt the password
-      print('[DB_RETRIEVE] Decrypting password for username=$targetUsername, encrypted length=${cached.encryptedPassword.length}');
-      final decrypted = dataEncryptionService!.decryptData(
+      appLog('[DB_RETRIEVE] Decrypting password for username=$targetUsername, encrypted length=${cached.encryptedPassword.length}');
+      final decrypted = await dataEncryptionService!.decryptData(
         cached.encryptedPassword,
         targetUsername,
       );
+
+      // Re-encrypt entries written with the old username-derived key
+      if (dataEncryptionService!.isLegacyFormat(cached.encryptedPassword)) {
+        await _reencryptCachedPassword(cached, decrypted, targetUsername);
+      }
       
       if (isAccountExpired) {
         // Return password with expiration marker prefix for UI to handle
         final result = 'ACCOUNT_EXPIRED:${cached.accountExpirationDate}:$decrypted';
-        print('[DB_RETRIEVE] ✅ Retrieved decrypted password for accountId=$accountId (account expired, password length=${decrypted.length})');
+        appLog('[DB_RETRIEVE] ✅ Retrieved decrypted password for accountId=$accountId (account expired, password length=${decrypted.length})');
         return result;
       }
       
-      print('[DB_RETRIEVE] ✅ Successfully retrieved and decrypted password for accountId=$accountId (decrypted length=${decrypted.length})');
+      appLog('[DB_RETRIEVE] ✅ Successfully retrieved and decrypted password for accountId=$accountId (decrypted length=${decrypted.length})');
       return decrypted;
     } catch (e) {
-      print('[DB_RETRIEVE] ❌ Error retrieving cached password: $e');
-      print('[DB_RETRIEVE] Stack trace: ${StackTrace.current}');
+      appLog('[DB_RETRIEVE] ❌ Error retrieving cached password: $e');
+      appLog('[DB_RETRIEVE] Stack trace: ${StackTrace.current}');
       return null;
     }
+  }
+
+  /// Replace a legacy-encrypted cache entry with one encrypted under the
+  /// user's secure-storage key. Failures are non-fatal (entry stays readable).
+  Future<void> _reencryptCachedPassword(
+    CachedPassword cached,
+    String plaintext,
+    String targetUsername,
+  ) async {
+    try {
+      final reencrypted = await dataEncryptionService!.encryptData(plaintext, targetUsername);
+      await databaseService!.insertCachedPassword(
+        cached.copyWith(encryptedPassword: reencrypted),
+      );
+      appLog('[DB_MIGRATE] Re-encrypted cached password for account ${cached.accountId}');
+    } catch (e) {
+      appLog('[DB_MIGRATE] Could not re-encrypt account ${cached.accountId}: $e');
+    }
+  }
+
+  /// Re-encrypt every cached password still stored in the legacy format
+  /// (key derived from the username). Call once after login.
+  Future<int> migrateLegacyCachedPasswords({String? usernameParam}) async {
+    final targetUsername = usernameParam ?? username;
+    if (databaseService == null || dataEncryptionService == null || targetUsername == null) {
+      return 0;
+    }
+
+    var migrated = 0;
+    try {
+      final entries = await databaseService!.getCachedPasswordsForUser(targetUsername);
+      for (final cached in entries) {
+        if (!dataEncryptionService!.isLegacyFormat(cached.encryptedPassword)) continue;
+        try {
+          final plaintext = await dataEncryptionService!.decryptData(
+            cached.encryptedPassword,
+            targetUsername,
+          );
+          await _reencryptCachedPassword(cached, plaintext, targetUsername);
+          migrated++;
+        } catch (e) {
+          // Undecryptable leftovers are useless and only expose ciphertext
+          appLog('[DB_MIGRATE] Dropping unreadable legacy entry ${cached.accountId}');
+          await databaseService!.deleteCachedPassword(targetUsername, cached.accountId);
+        }
+      }
+    } catch (e) {
+      appLog('[DB_MIGRATE] Migration failed: $e');
+    }
+    if (migrated > 0) {
+      appLog('[DB_MIGRATE] Re-encrypted $migrated cached password(s)');
+    }
+    return migrated;
   }
 
   /// Clear all cached passwords for the current user
@@ -1639,9 +1599,9 @@ class SafeguardService {
       if (targetUsername == null) return;
 
       await databaseService!.deleteCachedPasswordsForUser(targetUsername);
-      print('[DB] Cleared cached passwords for user $targetUsername');
+      appLog('[DB] Cleared cached passwords for user $targetUsername');
     } catch (e) {
-      print('[DB] Error clearing cached passwords: $e');
+      appLog('[DB] Error clearing cached passwords: $e');
     }
   }
 
@@ -1651,20 +1611,18 @@ class SafeguardService {
 
     try {
       await databaseService!.clearExpiredCachedPasswords(username!);
-      print('[DB] Cleared expired cached passwords for user=$username');
+      appLog('[DB] Cleared expired cached passwords for user=$username');
     } catch (e) {
-      print('[DB] Error clearing expired passwords: $e');
+      appLog('[DB] Error clearing expired passwords: $e');
     }
   }
 
   /// Clear authentication
   void logout() {
-    final ctPreview = _currentToken?.userToken.substring(0, 20) ?? "null";
-    final ptPreview = _passwordAuthToken?.userToken.substring(0, 20) ?? "null";
-    print('[AUTH] 🔑 LOGOUT STARTING: _currentToken=$ctPreview..., _passwordAuthToken=$ptPreview...');
+    appLog('[AUTH] 🔑 LOGOUT STARTING: hasCertToken=${_currentToken != null}, hasPasswordToken=${_passwordAuthToken != null}');
     _currentToken = null;
     _passwordAuthToken = null;
-    print('[AUTH] 🔑 LOGOUT COMPLETE: _currentToken=$_currentToken, _passwordAuthToken=$_passwordAuthToken');
+    appLog('[AUTH] 🔑 LOGOUT COMPLETE');
   }
 
   /// Extract tree structure from user preferences
@@ -1672,7 +1630,7 @@ class SafeguardService {
     try {
       final preferences = userData['Preferences'];
       if (preferences is! List) {
-        print('[TREE] No Preferences found in user data');
+        appLog('[TREE] No Preferences found in user data');
         return null;
       }
 
@@ -1686,43 +1644,43 @@ class SafeguardService {
       }
 
       if (treePreference == null) {
-        print('[TREE] No enterpriseVault.tree preference found');
+        appLog('[TREE] No enterpriseVault.tree preference found');
         return null;
       }
 
       final treeString = treePreference['Value'];
       if (treeString is! String) {
-        print('[TREE] Tree preference Value is not a string');
+        appLog('[TREE] Tree preference Value is not a string');
         return null;
       }
 
       // Parse the tree JSON string
       final treeParsed = jsonDecode(treeString);
-      print('[TREE] Successfully parsed tree structure');
+      appLog('[TREE] Successfully parsed tree structure');
       
       // Log RAW tree structure for debugging folder issues
-      print('[TREE] ====== RAW TREE STRUCTURE FROM API ======');
+      appLog('[TREE] ====== RAW TREE STRUCTURE FROM API ======');
       try {
-        print('[TREE] Raw JSON: $treeParsed');
+        appLog('[TREE] Raw JSON: $treeParsed');
         if (treeParsed is List) {
-          print('[TREE] Tree is List with ${(treeParsed).length} root nodes');
+          appLog('[TREE] Tree is List with ${(treeParsed).length} root nodes');
           for (int i = 0; i < (treeParsed).length; i++) {
             final node = (treeParsed)[i];
             if (node is Map<String, dynamic>) {
-              print('[TREE] Root node [$i]: name=${node['folderName'] ?? node['Name'] ?? 'Unknown'}, keys=${node.keys.toList()}');
+              appLog('[TREE] Root node [$i]: name=${node['folderName'] ?? node['Name'] ?? 'Unknown'}, keys=${node.keys.toList()}');
               _logTreeNode(node, '  ');
             }
           }
         } else if (treeParsed is Map<String, dynamic>) {
-          print('[TREE] Tree is Map with keys=${treeParsed.keys.toList()}');
+          appLog('[TREE] Tree is Map with keys=${treeParsed.keys.toList()}');
           if (treeParsed.containsKey('tree')) {
             final tree = treeParsed['tree'];
             if (tree is List) {
-              print('[TREE] tree.value has ${(tree).length} items');
+              appLog('[TREE] tree.value has ${(tree).length} items');
               for (int i = 0; i < (tree).length; i++) {
                 final node = (tree)[i];
                 if (node is Map<String, dynamic>) {
-                  print('[TREE] Root node [$i]: name=${node['folderName'] ?? node['Name'] ?? 'Unknown'}, keys=${node.keys.toList()}');
+                  appLog('[TREE] Root node [$i]: name=${node['folderName'] ?? node['Name'] ?? 'Unknown'}, keys=${node.keys.toList()}');
                   _logTreeNode(node, '  ');
                 }
               }
@@ -1730,13 +1688,13 @@ class SafeguardService {
           }
         }
       } catch (e) {
-        print('[TREE] Could not log tree structure: $e');
+        appLog('[TREE] Could not log tree structure: $e');
       }
-      print('[TREE] ====== END RAW TREE ======');
+      appLog('[TREE] ====== END RAW TREE ======');
       
       return {'tree': treeParsed};
     } catch (e) {
-      print('[TREE] Error extracting tree from preferences: $e');
+      appLog('[TREE] Error extracting tree from preferences: $e');
       return null;
     }
   }
@@ -1750,7 +1708,7 @@ class SafeguardService {
     final hasChildren = (node['children'] as List?)?.isNotEmpty ?? false;
     final childCount = (node['children'] as List?)?.length ?? 0;
     
-    print('[TREE] $indent- "$name" (type=${hasFolderId ? 'folderId' : hasFolderName ? 'folderName' : 'other'}, Id=$hasId, children=$childCount)');
+    appLog('[TREE] $indent- "$name" (type=${hasFolderId ? 'folderId' : hasFolderName ? 'folderName' : 'other'}, Id=$hasId, children=$childCount)');
     
     if (hasChildren) {
       final children = node['children'] as List;

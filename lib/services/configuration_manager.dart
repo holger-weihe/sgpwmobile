@@ -98,10 +98,11 @@ class ConfigurationManager extends ChangeNotifier {
 
     try {
       _lastError = null;
-      final updatedConfig = SafeguardConfig(
+      // Keep the rest of the configuration; a pinned certificate belongs to
+      // the old server and must not carry over to a new address.
+      final updatedConfig = _config!.copyWith(
         serverAddress: newAddress,
-        certificateKey: _config!.certificateKey,
-        privateKeyKey: _config!.privateKeyKey,
+        clearPin: newAddress != _config!.serverAddress,
       );
       
       await saveConfig(updatedConfig, username: username ?? _currentUsername);

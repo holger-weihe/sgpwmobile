@@ -3,6 +3,7 @@ import '../models/user.dart';
 import '../services/user_auth_service.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/database_service.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class AuthenticationScreen extends StatefulWidget {
   final VoidCallback onLoginSuccess;
@@ -63,7 +64,7 @@ class _AuthenticationScreenState extends State<AuthenticationScreen> {
         _registeredUsers = users;
       });
     } catch (e) {
-      print('Error loading users: $e');
+      appLog('Error loading users: $e');
     }
   }
 

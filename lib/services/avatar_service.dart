@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class AvatarService {
   static const String _prefix = 'user_avatar_';
@@ -14,7 +15,7 @@ class AvatarService {
     try {
       return await _secureStorage.read(key: key);
     } catch (e) {
-      print('Error retrieving avatar for $username: $e');
+      appLog('Error retrieving avatar for $username: $e');
       return null;
     }
   }
@@ -28,7 +29,7 @@ class AvatarService {
       final key = _getAvatarKey(username);
       await _secureStorage.write(key: key, value: base64String);
     } catch (e) {
-      print('Error saving avatar for $username: $e');
+      appLog('Error saving avatar for $username: $e');
       rethrow;
     }
   }
@@ -39,7 +40,7 @@ class AvatarService {
     try {
       await _secureStorage.delete(key: key);
     } catch (e) {
-      print('Error deleting avatar for $username: $e');
+      appLog('Error deleting avatar for $username: $e');
     }
   }
 
@@ -48,7 +49,7 @@ class AvatarService {
     try {
       return base64Decode(base64String);
     } catch (e) {
-      print('Error decoding avatar: $e');
+      appLog('Error decoding avatar: $e');
       return null;
     }
   }

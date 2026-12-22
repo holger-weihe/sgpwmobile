@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class CertificateService {
   static const String _certificateKeyPrefix = 'safeguard_certificate_';
@@ -136,7 +137,7 @@ class CertificateService {
       // Return as hex string
       return sha1Hash.toString();
     } catch (e) {
-      print('[CERT] Error calculating thumbprint: $e');
+      appLog('[CERT] Error calculating thumbprint: $e');
       return '';
     }
   }

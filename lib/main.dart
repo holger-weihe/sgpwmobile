@@ -427,6 +427,12 @@ class _AppNavigatorState extends State<AppNavigator> {
             },
             onLogout: _handleLogout,
             onPasswordAuthToken: _onPasswordAuthToken,
+            onConfigSaved: () async {
+              // Saved from the vault's setup overlay: rebuild services from
+              // the new configuration and hand the new instance back.
+              await _setupUserServices();
+              return _safeguardServiceReady ? _safeguardService : null;
+            },
           ),
           RequestScreen(
             configManager: _configManager,

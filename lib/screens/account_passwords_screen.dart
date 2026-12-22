@@ -22,6 +22,11 @@ class AccountPasswordsScreen extends StatefulWidget {
   final VoidCallback? onLogout;
   final Function(AuthToken?)? onPasswordAuthToken;
 
+  /// Called after the configuration was saved from this screen's setup
+  /// overlay. The parent rebuilds its services from the new configuration
+  /// (server address, certificate pin) and returns the new SafeguardService.
+  final Future<SafeguardService?> Function()? onConfigSaved;
+
   const AccountPasswordsScreen({
     super.key,
     required this.configManager,
@@ -31,6 +36,7 @@ class AccountPasswordsScreen extends StatefulWidget {
     this.onNavigateToScreen,
     this.onLogout,
     this.onPasswordAuthToken,
+    this.onConfigSaved,
   });
 
   @override
@@ -86,6 +92,14 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
   @override
   void didUpdateWidget(AccountPasswordsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // The parent recreates SafeguardService whenever the configuration is
+    // saved (new server address or certificate pin). Use the new instance;
+    // otherwise this screen keeps talking to the old configuration.
+    if (!identical(oldWidget.safeguardService, widget.safeguardService)) {
+      appLog('[CONFIG] SafeguardService replaced by parent, switching to new instance');
+      _safeguardService = widget.safeguardService;
+    }
+
     // If user switched, clear all in-memory cached data to prevent cross-contamination
     if (oldWidget.currentUsername != widget.currentUsername) {
       appLog('[USER_SWITCH] User changed from ${oldWidget.currentUsername} to ${widget.currentUsername}');
@@ -908,23 +922,34 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     }
   }
 
-  /// Show SetupScreen as an overlay dialog
+  /// Show SetupScreen as an overlay dialog. If the user saves, the services
+  /// are rebuilt from the new configuration before this returns, so the
+  /// following login uses the new server address and certificate pin.
   Future<void> _showSetupScreenOverlay() async {
     if (!mounted) return;
 
-    await showDialog(
+    final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (BuildContext dialogContext) => Dialog(
         child: SetupScreen(
           configManager: widget.configManager,
           onConfigSaved: () {
-            Navigator.of(dialogContext).pop();
+            Navigator.of(dialogContext).pop(true);
           },
           currentUsername: widget.currentUsername,
         ),
       ),
     );
+
+    if (!mounted) return;
+    if (saved == true && widget.onConfigSaved != null) {
+      final newService = await widget.onConfigSaved!();
+      if (newService != null) {
+        appLog('[CONFIG] Using SafeguardService rebuilt from the saved configuration');
+        _safeguardService = newService;
+      }
+    }
   }
 
   /// Authenticate to Safeguard API using a client certificate, or password login as fallback

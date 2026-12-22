@@ -174,12 +174,6 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     }
   }
 
-  void _toggleNodeExpanded(String nodeKey) {
-    setState(() {
-      _expandedNodes[nodeKey] = !(_expandedNodes[nodeKey] ?? false);
-    });
-  }
-
   void _togglePasswordVisibility(String accountId) {
     setState(() {
       _passwordVisibility[accountId] =

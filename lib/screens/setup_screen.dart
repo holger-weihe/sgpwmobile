@@ -58,6 +58,9 @@ class _SetupScreenState extends State<SetupScreen> {
   List<Map<String, dynamic>> _authenticationProviders = [];
   String? _selectedAuthProvider;
   Map<String, dynamic>? _selectedProviderData;
+  // RSTS provider ID saved with the restored provider, used until the
+  // provider list has been fetched from the server again.
+  String? _savedRstsProviderId;
   AuthToken? _currentAuthToken;
 
   // Server TLS certificate trust
@@ -88,6 +91,7 @@ class _SetupScreenState extends State<SetupScreen> {
       // Load saved password authentication credentials
       if (config.authenticationProviderName != null) {
         _selectedAuthProvider = config.authenticationProviderName;
+        _savedRstsProviderId = config.authenticationRstsProviderId;
       }
       if (config.authenticationUsername != null) {
         _passwordLoginUsernameController.text = config.authenticationUsername!;
@@ -349,6 +353,7 @@ class _SetupScreenState extends State<SetupScreen> {
           _selectedAuthProvider = null;
           _selectedProviderData = null;
           _currentAuthToken = null;
+          _savedRstsProviderId = null;
           // Clear the password auth token from SafeguardService too
           if (widget.safeguardService != null) {
             widget.safeguardService!.setPasswordAuthToken(null);
@@ -400,7 +405,15 @@ class _SetupScreenState extends State<SetupScreen> {
 
       // Save configuration. The password-login password is never saved: it is
       // asked for at login and only the resulting token is kept in memory.
-      final rstsProviderId = _selectedProviderData!['RstsProviderId'] as String? ?? _selectedAuthProvider;
+      // No provider selected (certificate login only): save no provider ID.
+      // Provider restored from the saved config but the list not fetched yet:
+      // keep the ID that was saved with it.
+      String? rstsProviderId;
+      if (_selectedAuthProvider != null) {
+        rstsProviderId = _selectedProviderData != null
+            ? (_selectedProviderData!['RstsProviderId'] as String? ?? _selectedAuthProvider)
+            : (_savedRstsProviderId ?? _selectedAuthProvider);
+      }
       final config = SafeguardConfig(
         serverAddress: _serverAddressController.text.trim(),
         certificateKey: 'safeguard_certificate',

@@ -367,13 +367,8 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         );
         
         if (password != null) {
-          if (password.startsWith('ACCOUNT_EXPIRED:')) {
-            appLog('[OFFLINE] Loaded EXPIRED account for: $accountId - but password is included, caching it');
-            _passwordCache[accountId] = {'Password': password};
-          } else {
-            appLog('[OFFLINE] Loaded cached password for account: $accountId');
-            _passwordCache[accountId] = {'Password': password};
-          }
+          appLog('[OFFLINE] Loaded cached password for account: $accountId');
+          _passwordCache[accountId] = {'Password': password};
         } else {
           appLog('[OFFLINE] No cached password for account: $accountId');
           _passwordCache[accountId] = {'status': 'offline'};
@@ -2799,22 +2794,11 @@ What you can do:
     final passwordData = _passwordCache[accountId] ?? {};
     final passwordRaw = passwordData['Password'] ?? passwordData['password'] ?? '';
     
-    // Check if password is prefixed with ACCOUNT_EXPIRED marker
-    bool isAccountExpiredButHasPassword = false;
-    String password = passwordRaw;
-    if (passwordRaw.startsWith('ACCOUNT_EXPIRED:')) {
-      // Parse the marker format: ACCOUNT_EXPIRED:expirationDate:actualPassword
-      final parts = passwordRaw.split(':');
-      if (parts.length >= 3) {
-        // Rejoin remaining parts as password (in case password contains ':')
-        password = parts.sublist(2).join(':');
-        isAccountExpiredButHasPassword = true;
-        appLog('[ACCOUNT_CARD] Password found for expired account, showing with warning');
-      }
-    }
+    // Expiry is shown from the account's ExpirationDate, not encoded in the password
+    final String password = passwordRaw;
     
-    // Check if account_expired status is set but no password field override
-    final isAccountExpiredStatus = passwordData['status'] == 'account_expired' && !isAccountExpiredButHasPassword;
+    // 'account_expired' status marks an expired account with no usable password
+    final isAccountExpiredStatus = passwordData['status'] == 'account_expired';
     final isPasswordExpired = isAccountExpiredStatus;
     
     final isLoading =
@@ -2822,8 +2806,7 @@ What you can do:
         (hasPassword && password.isEmpty && 
          !passwordData.containsKey('error') &&
          passwordData['status'] != 'offline' &&
-         !isPasswordExpired &&
-         !isAccountExpiredButHasPassword);
+         !isPasswordExpired);
     final showPassword = _passwordVisibility[accountId] ?? false;
     
     appLog('[ACCOUNT_CARD] Password status: isLoading=$isLoading, hasPassword=$hasPassword, password.isEmpty=${password.isEmpty}, passwordData.keys=${passwordData.keys.toList()}, isPasswordExpired=$isPasswordExpired');
@@ -2935,7 +2918,7 @@ What you can do:
                         ],
                       ),
                     )
-                  else if (password.isNotEmpty || isAccountExpiredButHasPassword) ...[
+                  else if (password.isNotEmpty) ...[
                     Row(
                       children: [
                         IconButton(
@@ -3116,22 +3099,11 @@ What you can do:
     final passwordData = _passwordCache[accountId] ?? {};
     final passwordRaw = passwordData['Password'] ?? passwordData['password'] ?? '';
     
-    // Check if password is prefixed with ACCOUNT_EXPIRED marker
-    bool isAccountExpiredButHasPassword = false;
-    String password = passwordRaw;
-    if (passwordRaw.startsWith('ACCOUNT_EXPIRED:')) {
-      // Parse the marker format: ACCOUNT_EXPIRED:expirationDate:actualPassword
-      final parts = passwordRaw.split(':');
-      if (parts.length >= 3) {
-        // Rejoin remaining parts as password (in case password contains ':')
-        password = parts.sublist(2).join(':');
-        isAccountExpiredButHasPassword = true;
-        appLog('[ACCOUNT_CARD_LOCAL] Password found for expired account, showing with warning');
-      }
-    }
+    // Expiry is shown from the account's ExpirationDate, not encoded in the password
+    final String password = passwordRaw;
     
-    // Check if account_expired status is set but no password field override
-    final isAccountExpiredStatus = passwordData['status'] == 'account_expired' && !isAccountExpiredButHasPassword;
+    // 'account_expired' status marks an expired account with no usable password
+    final isAccountExpiredStatus = passwordData['status'] == 'account_expired';
     final isPasswordExpired = isAccountExpiredStatus;
     
     final isLoading =
@@ -3139,8 +3111,7 @@ What you can do:
         (hasPassword && password.isEmpty && 
          !passwordData.containsKey('error') &&
          passwordData['status'] != 'offline' &&
-         !isPasswordExpired &&
-         !isAccountExpiredButHasPassword);
+         !isPasswordExpired);
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
@@ -3243,7 +3214,7 @@ What you can do:
                         ],
                       ),
                     )
-                  else if (password.isNotEmpty || isAccountExpiredButHasPassword) ...[
+                  else if (password.isNotEmpty) ...[
                     Row(
                       children: [
                         IconButton(

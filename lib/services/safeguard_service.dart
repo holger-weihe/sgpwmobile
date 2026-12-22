@@ -972,8 +972,7 @@ class SafeguardService {
       
       if (isAccountExpired && !isOfflineMode) {
         appLog('[DB_RETRIEVE] ⏰ ACCOUNT EXPIRED for accountId=$accountId (account expires at ${cached.accountExpirationDate})');
-        // Still decrypt password, but mark it as from an expired account
-        // The UI will show a warning but still display the password
+        // Still return the password; the UI shows the expiry warning
       }
 
       // Check if the CACHE itself (password storage) is expired
@@ -1000,13 +999,14 @@ class SafeguardService {
         await _reencryptCachedPassword(cached, decrypted, targetUsername);
       }
       
+      // Always return the plain password. The UI shows the expiry warning from
+      // the account's ExpirationDate; it must not be encoded into the value,
+      // or it gets displayed/copied as part of the password.
       if (isAccountExpired) {
-        // Return password with expiration marker prefix for UI to handle
-        final result = 'ACCOUNT_EXPIRED:${cached.accountExpirationDate}:$decrypted';
-        appLog('[DB_RETRIEVE] ✅ Retrieved decrypted password for accountId=$accountId (account expired, password length=${decrypted.length})');
-        return result;
+        appLog('[DB_RETRIEVE] ✅ Retrieved decrypted password for accountId=$accountId (account expired)');
+        return decrypted;
       }
-      
+
       appLog('[DB_RETRIEVE] ✅ Successfully retrieved and decrypted password for accountId=$accountId (decrypted length=${decrypted.length})');
       return decrypted;
     } catch (e) {

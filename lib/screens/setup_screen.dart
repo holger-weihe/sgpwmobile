@@ -392,7 +392,7 @@ class _SetupScreenState extends State<SetupScreen> {
     try {
       final certificateService = CertificateService();
       
-      // Save certificate and key if provided (optional for browser auth fallback)
+      // Save certificate and key if provided (used for certificate login)
       if (_certificateContent != null && _privateKeyContent != null) {
         await certificateService.saveCertificateAndKey(
           certificate: _certificateContent!,
@@ -893,7 +893,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Optional: PEM format certificate for PKCE authentication',
+                      'Optional: PEM client certificate for certificate login',
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 12),
@@ -955,7 +955,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Optional: PEM format private key for PKCE fallback',
+                      'Optional: PEM private key for the client certificate',
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 12),

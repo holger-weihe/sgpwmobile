@@ -1,7 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
-import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,7 +10,6 @@ import '../models/cached_password.dart';
 import 'certificate_service.dart';
 import 'database_service.dart';
 import 'data_encryption_service.dart';
-import 'browser_auth_service.dart';
 import 'tls_trust.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
 
@@ -31,8 +28,6 @@ class SafeguardService {
   
   AuthToken? _currentToken;
   AuthToken? _passwordAuthToken;
-  BrowserAuthData? _browserAuthData;
-  late Dio _dio;
   String? _certPath;
   String? _keyPath;
 
@@ -43,44 +38,31 @@ class SafeguardService {
     this.dataEncryptionService,
     this.username,
     this.pinnedCertSha256,
-  }) {
-    _dio = _createDioClient();
-  }
+  });
 
-  /// Create the default Dio client (verified TLS, optional certificate pin)
-  Dio _createDioClient() {
-    return TlsTrust.createDio(
-      pinnedSha256: pinnedCertSha256,
-      timeout: const Duration(seconds: 30),
-      acceptAnyStatus: false,
-    );
-  }
-
-  /// Write certificate and key PEM strings to temporary files
-  /// Combines certificate and key into a single file for some SSL implementations
+  /// Write certificate and key PEM strings to temporary files for the native
+  /// mutual-TLS client
   Future<Map<String, String>> _writeCertificatesToTempFiles(String certPem, String keyPem) async {
     try {
       final tempDir = await getTemporaryDirectory();
       final certFile = File('${tempDir.path}/client_cert.pem');
       final keyFile = File('${tempDir.path}/client_key.pem');
-      final combinedFile = File('${tempDir.path}/client_combined.pem');
+      // Earlier versions also wrote a combined key+cert file; remove leftovers
+      final legacyCombinedFile = File('${tempDir.path}/client_combined.pem');
+      if (await legacyCombinedFile.exists()) {
+        await legacyCombinedFile.delete();
+      }
       
       // Write separate files
       await certFile.writeAsString(certPem);
       await keyFile.writeAsString(keyPem);
       
-      // Also write combined file (key + cert) - some SSL implementations prefer this
-      final combined = '$keyPem\n$certPem';
-      await combinedFile.writeAsString(combined);
-      
       appLog('[TLS] Wrote certificate to: ${certFile.path}');
       appLog('[TLS] Wrote private key to: ${keyFile.path}');
-      appLog('[TLS] Wrote combined cert+key to: ${combinedFile.path}');
       
       return {
         'certPath': certFile.path,
         'keyPath': keyFile.path,
-        'combinedPath': combinedFile.path,
       };
     } catch (e) {
       appLog('[TLS] Error writing temporary certificate files: $e');
@@ -98,114 +80,6 @@ class SafeguardService {
       base = base.substring(0, base.length - 1);
     }
     return '$base$path';
-  }
-
-  /// Generate PKCE code verifier (43-128 characters of unreserved characters)
-  String _generateCodeVerifier() {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
-    final random = math.Random.secure();
-    return List.generate(128, (index) => chars[random.nextInt(chars.length)]).join();
-  }
-
-  /// Generate PKCE code challenge from verifier using SHA256
-  String _generateCodeChallenge(String codeVerifier) {
-    final bytes = utf8.encode(codeVerifier);
-    final digest = sha256.convert(bytes);
-    // Base64 URL encode without padding
-    return base64Url.encode(digest.bytes).replaceAll('=', '');
-  }
-
-  /// Authenticate using OAuth2 with PKCE (simplified for cert-based auth)
-  /// Since certificate proves identity, skip authorization code and request token directly
-  Future<AuthToken> authenticateWithPkce() async {
-    try {
-      appLog('[AUTH_PKCE] Starting OAuth2 PKCE authentication with cert-based client...');
-      
-      // Generate PKCE parameters
-      final codeVerifier = _generateCodeVerifier();
-      final codeChallenge = _generateCodeChallenge(codeVerifier);
-      appLog('[AUTH_PKCE] Generated code verifier (length: ${codeVerifier.length}) and challenge');
-      
-      // With certificate-based auth, request token directly without authorization code step
-      final apiToken = await _requestOAuth2Token(codeVerifier, codeChallenge);
-      appLog('[AUTH_PKCE] Got API token, expires at: ${apiToken.expiresAt}');
-      
-      _currentToken = apiToken;
-      return apiToken;
-    } catch (e) {
-      appLog('[AUTH_PKCE] PKCE authentication failed: $e');
-      throw Exception('PKCE authentication failed: $e');
-    }
-  }
-
-  /// Request OAuth2 token directly using PKCE (cert auth proves identity, no auth code needed)
-  Future<AuthToken> _requestOAuth2Token(String codeVerifier, String codeChallenge) async {
-    try {
-      // Try multiple possible OAuth2 token endpoints
-      final possibleUrls = [
-        _getServerUrl('/oauth2/token'),
-        _getServerUrl('/RSTS/oauth2/token'),
-      ];
-
-      for (final url in possibleUrls) {
-        try {
-          appLog('[AUTH_PKCE] Attempting token request to: $url');
-          final token = await _tryOAuth2TokenEndpoint(url, codeVerifier, codeChallenge);
-          appLog('[AUTH_PKCE] Successfully obtained token from $url');
-          return token;
-        } catch (e) {
-          appLog('[AUTH_PKCE] Token endpoint $url failed: $e');
-          // Continue to next URL
-        }
-      }
-      
-      throw Exception('All OAuth2 token endpoints failed');
-    } catch (e) {
-      appLog('[AUTH_PKCE] Error requesting OAuth2 token: $e');
-      rethrow;
-    }
-  }
-
-  /// Try a specific OAuth2 token endpoint with PKCE
-  Future<AuthToken> _tryOAuth2TokenEndpoint(
-    String url,
-    String codeVerifier,
-    String codeChallenge,
-  ) async {
-    final headers = {
-      'Accept': 'application/json',
-      'Content-Type': 'application/x-www-form-urlencoded',
-    };
-
-    // With certificate-based auth, use client_credentials or implicit flow with PKCE
-    final body = {
-      'grant_type': 'client_credentials',  // Or 'implicit' with code_challenge
-      'code_verifier': codeVerifier,
-      'code_challenge': codeChallenge,
-      'client_id': 'SPPMobileApp',
-      'scope': 'openid profile offline_access',
-    };
-
-    final formBody = body.entries
-        .map((e) => '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}')
-        .join('&');
-
-    final response = await _makeNativeHttpsRequest(
-      url: url,
-      method: 'POST',
-      headers: headers,
-      body: formBody,
-    );
-
-    if (response['statusCode'] == 200) {
-      final data = jsonDecode(response['body'] as String) as Map<String, dynamic>;
-      appLog('[AUTH_PKCE] Token response received (contains: ${data.keys.join(', ')})');
-      return AuthToken.fromJson(data);
-    } else {
-      throw Exception(
-        'Token request failed (${response['statusCode']}): ${response['body']}',
-      );
-    }
   }
 
   /// Authenticate using username and password (Resource Owner Password Credentials)
@@ -242,7 +116,7 @@ class SafeguardService {
   }
 
   /// Request RSTS token using Resource Owner Password Credentials flow
-  /// Uses Dio with relaxed certificate validation for self-signed certs
+  /// Uses verified TLS (system trust store or the pinned appliance certificate)
   Future<String> _requestRstsTokenWithPassword(
     String rstsProviderId,
     String username,
@@ -323,12 +197,6 @@ class SafeguardService {
     }
   }
 
-  /// Set browser authentication data captured from WebView
-  void setBrowserAuthData(BrowserAuthData? authData) {
-    _browserAuthData = authData;
-    appLog('[AUTH] Browser auth data set: ${authData?.method}');
-  }
-
   /// Set API token from password authentication for use in API requests
   /// This allows password-authenticated users to make API calls
   void setPasswordAuthToken(AuthToken? token) {
@@ -340,420 +208,44 @@ class SafeguardService {
     }
   }
 
-  /// Try to authenticate using browser-captured credentials first
-  /// Falls back to certificate-based PKCE if browser auth fails
-  Future<AuthToken?> authenticateWithBrowserOrPkce() async {
-    try {
-      appLog('[AUTH] Starting hybrid authentication (browser -> PKCE fallback)');
-      
-      // First, try using saved browser authentication
-      if (_browserAuthData != null && _browserAuthData!.isValid && !_browserAuthData!.isExpired) {
-        appLog('[AUTH] Using cached browser auth: ${_browserAuthData!.method}');
-        final token = await _authenticateWithBrowserData(_browserAuthData!);
-        if (token != null) {
-          _currentToken = token;
-          return token;
-        }
-      }
-      
-      // Check for recently saved browser auth in secure storage
-      final browserAuthService = BrowserAuthService();
-      final savedAuth = await browserAuthService.getSavedAuthData();
-      if (savedAuth != null && savedAuth.isValid && !savedAuth.isExpired) {
-        appLog('[AUTH] Using saved browser auth: ${savedAuth.method}');
-        _browserAuthData = savedAuth;
-        final token = await _authenticateWithBrowserData(savedAuth);
-        if (token != null) {
-          _currentToken = token;
-          return token;
-        }
-      }
-      
-      // Fall back to PKCE with certificates
-      appLog('[AUTH] Browser auth failed, falling back to PKCE');
-      final token = await authenticateWithPkce();
-      return token;
-    } catch (e) {
-      appLog('[AUTH] Hybrid authentication failed: $e');
-      return null;
-    }
-  }
-
-  /// Authenticate using captured browser credentials
-  Future<AuthToken?> _authenticateWithBrowserData(BrowserAuthData browserAuth) async {
-    try {
-      appLog('[AUTH_BROWSER] Attempting authentication with ${browserAuth.method}');
-      
-      // **NEW PATH**: rSTS token from WebView browser auth
-      if (browserAuth.method == 'webview_rsts_token' && browserAuth.token != null && browserAuth.token!.isNotEmpty) {
-        appLog('[AUTH_BROWSER] 🔐 Got rSTS token from browser authentication (${browserAuth.token!.length} chars)');
-        appLog('[AUTH_BROWSER] Exchanging rSTS token for SPP API token...');
-        try {
-          final token = await _exchangeRstsTokenForApiToken(browserAuth.token!);
-          appLog('[AUTH_BROWSER] ✅ Successfully exchanged rSTS token for API token');
-          return token;
-        } catch (e) {
-          appLog('[AUTH_BROWSER] ❌ Failed to exchange rSTS token: $e');
-          appLog('[AUTH_BROWSER] Falling back to certificate authentication...');
-          return null; // Fall back to certificates
-        }
-      }
-      
-      // **EXISTING PATH**: OAuth token captured directly (if any)
-      if (browserAuth.token != null && browserAuth.token!.isNotEmpty && browserAuth.method != 'webview_session') {
-        appLog('[AUTH_BROWSER] OAuth token captured (${browserAuth.token!.length} chars), validating token...');
-        final token = await _validateBrowserToken(browserAuth.token!);
-        if (token != null) {
-          appLog('[AUTH_BROWSER] ✓ Token validation successful');
-          return token;
-        }
-        appLog('[AUTH_BROWSER] Token validation failed');
-      }
-      
-      // **FALLBACK**: WebView session only (without rSTS token)
-      if (browserAuth.method == 'webview_session') {
-        appLog('[AUTH_BROWSER] ⚠️ WebView session detected (no OAuth token available)');
-        appLog('[AUTH_BROWSER] ℹ️ WebView cookies are isolated on Android and cannot be used by HTTP client');
-        appLog('[AUTH_BROWSER] ℹ️ Certificate-based authentication is required');
-        return null;
-      }
-      
-      // **FALLBACK**: OAuth code exchange (if captured)
-      if (browserAuth.oauthCode != null && browserAuth.oauthCode!.isNotEmpty) {
-        appLog('[AUTH_BROWSER] Exchanging OAuth code...');
-        final token = await _exchangeOAuthCode(browserAuth.oauthCode!, browserAuth.sessionId);
-        if (token != null) {
-          appLog('[AUTH_BROWSER] ✓ OAuth exchange successful');
-          return token;
-        }
-      }
-      
-      // **FALLBACK**: Try using cookies/session
-      if (browserAuth.cookies != null && browserAuth.cookies!.isNotEmpty) {
-        appLog('[AUTH_BROWSER] Attempting session authentication with extracted cookies...');
-        final token = await _authenticateWithCookies(browserAuth.cookies!);
-        if (token != null) {
-          appLog('[AUTH_BROWSER] ✓ Session authentication successful');
-          return token;
-        }
-      }
-      
-      appLog('[AUTH_BROWSER] ✗ Browser authentication not available - use certificates instead');
-      return null;
-    } catch (e) {
-      appLog('[AUTH_BROWSER] Error: $e');
-      return null;
-    }
-  }
-
-  /// Try authenticating using WebView session (system cookies or extracted cookies)
-  Future<AuthToken?> _tryWebViewSessionAuth() async {
-    try {
-      appLog('[AUTH_BROWSER] Making request relying on WebView session...');
-      
-      // If we have extracted cookies, use them explicitly
-      appLog('[AUTH_BROWSER] Checking for extracted cookies (present: ${_browserAuthData?.cookies != null})');
-      if (_browserAuthData?.cookies != null && _browserAuthData!.cookies!.isNotEmpty && _browserAuthData!.cookies != 'webview-session-authenticated') {
-        final cookieLength = _browserAuthData!.cookies!.length;
-        appLog('[AUTH_BROWSER] Found extracted cookies: $cookieLength bytes');
-        
-        // Check if cookies are meaningful (more than just whitespace)
-        if (cookieLength > 5) {
-          appLog('[AUTH_BROWSER] Using explicit cookies from WebView extraction');
-          final token = await _authenticateWithCookies(_browserAuthData!.cookies!);
-          if (token != null) {
-            appLog('[AUTH_BROWSER] ✓ Authentication succeeded with extracted cookies');
-            return token;
-          }
-          appLog('[AUTH_BROWSER] ✗ Authentication failed even with extracted cookies');
-        } else {
-          appLog('[AUTH_BROWSER] ⚠️ Extracted cookies too small ($cookieLength bytes) - likely HttpOnly, cannot send via Cookie header');
-          appLog('[AUTH_BROWSER] ℹ️ ANDROID LIMITATION: WebView session cookies isolated from system HTTP client');
-        }
-      } else {
-        appLog('[AUTH_BROWSER] ⚠️ No meaningful cookies extracted (HttpOnly cookies not accessible to JavaScript)');
-      }
-      
-      // Otherwise, rely on system HTTP client having access to system cookies
-      appLog('[AUTH_BROWSER] Making unauthenticated request to rely on system cookies...');
-      
-      // Try to get /Me endpoint without explicit credentials
-      // Dio should automatically send cookies from system cookie jar
-      final response = await _dio.get(
-        _getServerUrl('/service/core/v4/Me'),
-        options: Options(
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      );
-      
-      appLog('[AUTH_BROWSER] /Me response status: ${response.statusCode}');
-      
-      if (response.statusCode == 200) {
-        // User is authenticated, try to exchange for a real token
-        appLog('[AUTH_BROWSER] ✓ User is authenticated via system cookies');
-        
-        // Try to get a token via OAuth or other means
-        // For now, return a marker that indicates successful auth
-        // The actual token will be obtained when needed
-        try {
-          // Try to call the OAuth endpoint or token endpoint with the session
-          // For Safeguard, we might need to call /oauth2/token or /api/authenticate
-          final tokenResponse = await _dio.post(
-            _getServerUrl('/oauth2/token'),
-            data: {
-              'grant_type': 'client_credentials',
-              'client_id': 'SPPMobileApp',
-            },
-            options: Options(
-              validateStatus: (status) => status != null && status < 500,
-            ),
-          );
-          
-          if (tokenResponse.statusCode == 200) {
-            appLog('[AUTH_BROWSER] ✓ Token obtained from OAuth endpoint');
-            final tokenData = tokenResponse.data as Map<dynamic, dynamic>;
-            return AuthToken.fromJson(Map<String, dynamic>.from(tokenData));
-          }
-        } catch (e) {
-          appLog('[AUTH_BROWSER] Could not get token from OAuth: $e');
-        }
-        
-        // If OAuth failed but /Me worked, that means session is valid
-        // Return a marker token
-        appLog('[AUTH_BROWSER] Session valid but no token obtained, creating marker token');
-        return AuthToken(
-          userToken: 'webview-session-authenticated',
-          status: 'Success',
-          webClientInactivityTimeout: 2880,
-          desktopClientInactivityTimeout: 1440,
-          issuedAt: DateTime.now(),
-          expiresAt: DateTime.now().add(Duration(hours: 1)),
-        );
-      } else if (response.statusCode == 401) {
-        appLog('[AUTH_BROWSER] 401 Unauthorized - WebView session not valid or cookies not transmitted');
-        appLog('[AUTH_BROWSER] ⚠️ IMPORTANT: System HTTP client does not have access to WebView cookies');
-        appLog('[AUTH_BROWSER] This is expected on Android - WebView has isolated cookie storage');
-        return null;
-      } else {
-        appLog('[AUTH_BROWSER] /Me returned ${response.statusCode}: ${response.statusMessage}');
-        return null;
-      }
-    } catch (e) {
-      appLog('[AUTH_BROWSER] WebView session auth error: $e');
-      return null;
-    }
-  }
-
-
-  /// Validate a token with the Safeguard API
-  Future<AuthToken?> _validateBrowserToken(String token) async {
-    try {
-      appLog('[AUTH_BROWSER] Validating OAuth token (${token.length} chars)...');
-      
-      // First, treat the JWT token as the auth token
-      // Create a temporary AuthToken from the raw JWT
-      try {
-        // Try to use the token directly by calling /Me with it
-        final headers = {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        };
-        
-        final response = await _dio.get(
-          _getServerUrl('/service/core/v4/Me'),
-          options: Options(
-            headers: headers,
-            validateStatus: (status) => status != null && status < 500,
-          ),
-        );
-        
-        if (response.statusCode == 200) {
-          appLog('[AUTH_BROWSER] ✓ Token is valid - /Me endpoint authenticated successfully');
-          // Token works! Create an AuthToken from it
-          // The JWT itself IS the token we need
-          return AuthToken(
-            userToken: token,
-            status: 'Success',
-            webClientInactivityTimeout: 2880,
-            desktopClientInactivityTimeout: 1440,
-            issuedAt: DateTime.now(),
-            expiresAt: DateTime.now().add(Duration(hours: 24)),
-          );
-        } else if (response.statusCode == 401) {
-          appLog('[AUTH_BROWSER] Token validation failed: 401 Unauthorized');
-          return null;
-        } else {
-          appLog('[AUTH_BROWSER] Token validation error: ${response.statusCode} ${response.statusMessage}');
-        }
-      } catch (e) {
-        appLog('[AUTH_BROWSER] Error validating token: $e');
-      }
-      
-      return null;
-    } catch (e) {
-      appLog('[AUTH_BROWSER] Token validation error: $e');
-      return null;
-    }
-  }
-
-  /// Exchange OAuth authorization code for token
-  Future<AuthToken?> _exchangeOAuthCode(String code, String? state) async {
-    try {
-      final body = {
-        'grant_type': 'authorization_code',
-        'code': code,
-        'state': state,
-        'client_id': 'SPPMobileApp',
-        'redirect_uri': 'sgpwmobile://oauth/callback',
-      };
-      
-      final response = await _dio.post(
-        _getServerUrl('/oauth2/token'),
-        data: body,
-      );
-      
-      if (response.statusCode == 200) {
-        return AuthToken.fromJson(response.data);
-      }
-    } catch (e) {
-      appLog('[AUTH_BROWSER] OAuth exchange error: $e');
-    }
-    
-    return null;
-  }
-
-  /// Authenticate using browser cookies/session
-  Future<AuthToken?> _authenticateWithCookies(String cookies) async {
-    try {
-      final headers = {
-        'Cookie': cookies,
-        'Content-Type': 'application/json',
-      };
-      
-      // Request token using session cookies
-      final response = await _dio.post(
-        _getServerUrl('/api/authenticate'),
-        options: Options(headers: headers),
-      );
-      
-      if (response.statusCode == 200) {
-        return AuthToken.fromJson(response.data);
-      }
-    } catch (e) {
-      appLog('[AUTH_BROWSER] Cookie authentication error: $e');
-    }
-    
-    return null;
-  }
-
-  /// Make API request with browser auth credentials if available
-  Future<Response<T>> _makeRequestWithBrowserAuth<T>(
-    String method,
-    String url,
-    Options? options,
-    dynamic data,
-  ) async {
-    final finalOptions = options ?? Options();
-    
-    // Add browser auth headers if available
-    if (_browserAuthData != null) {
-      if (_browserAuthData!.token != null) {
-        finalOptions.headers?['Authorization'] = 'Bearer ${_browserAuthData!.token}';
-      }
-      if (_browserAuthData!.cookies != null) {
-        finalOptions.headers?['Cookie'] = _browserAuthData!.cookies!;
-      }
-    }
-    
-    return _dio.request<T>(
-      url,
-      data: data,
-      options: finalOptions,
-    );
-  }
-
-  /// Authenticate using browser auth (primary) or certificate-based OAuth 2.0 (fallback)
+  /// Certificate authentication (Safeguard "certificate" provider):
+  /// 1. rSTS token via client_credentials over mutual TLS
+  ///    (scope rsts:sts:primaryproviderid:certificate)
+  /// 2. Exchange at /service/core/v4/Token/LoginResponse for the UserToken
   /// username: optional username parameter for loading per-user certificate
   Future<AuthToken> authenticate({String? usernameParam}) async {
     try {
       final authUsername = usernameParam ?? username;
-      appLog('[AUTH] Starting authentication process for user: $authUsername');
-      
-      // PRIMARY: Try browser authentication first (from captured browser login)
-      appLog('[AUTH] Checking for browser authentication data...');
-      
-      // Try using cached browser auth
-      if (_browserAuthData != null && _browserAuthData!.isValid && !_browserAuthData!.isExpired) {
-        appLog('[AUTH] Using cached browser auth: ${_browserAuthData!.method}');
-        final token = await _authenticateWithBrowserData(_browserAuthData!);
-        if (token != null) {
-          _currentToken = token;
-          appLog('[AUTH] ✓ Browser authentication successful');
-          return token;
-        }
-      }
-      
-      // Try loading recently saved browser auth from secure storage
-      final browserAuthService = BrowserAuthService();
-      final savedAuth = await browserAuthService.getSavedAuthData();
-      if (savedAuth != null && savedAuth.isValid && !savedAuth.isExpired) {
-        appLog('[AUTH] Using saved browser auth: ${savedAuth.method}');
-        _browserAuthData = savedAuth;
-        final token = await _authenticateWithBrowserData(savedAuth);
-        if (token != null) {
-          _currentToken = token;
-          appLog('[AUTH] ✓ Browser authentication successful');
-          return token;
-        }
-      }
-      
-      appLog('[AUTH] Browser auth not available or failed, attempting certificate-based auth...');
-      
-      // FALLBACK: Use certificate-based authentication if available
-      // Load certificate and key from storage (may be per-user or global)
+      appLog('[AUTH] Starting certificate authentication for user: $authUsername');
+
+      // Load certificate and key from storage (per-user)
       final cert = await certificateService.getCertificate(username: authUsername);
       final key = await certificateService.getPrivateKey(username: authUsername);
       appLog('[AUTH] Certificate loaded - Cert: ${cert != null}, Key: ${key != null}');
-      
+
       if (cert == null || key == null) {
         throw Exception(
-          'Authentication failed: Browser session could not be used with HTTP client (Android limitation). '
-          'No certificate found for certificate-based authentication. '
-          'Please go to Setup and either: 1) Re-login via browser and try again, '
-          'or 2) Upload an X.509 certificate and private key for certificate-based authentication.'
+          'No client certificate configured. '
+          'Upload an X.509 certificate and private key in Setup, or use password login.',
         );
       }
 
-      // Set up mutual TLS by writing certs to temp files
-      appLog('[AUTH] Setting up mutual TLS with client certificate...');
+      // Set up mutual TLS by writing certs to temp files for the native client
       final paths = await _writeCertificatesToTempFiles(cert, key);
       _certPath = paths['certPath'];
       _keyPath = paths['keyPath'];
-      appLog('[AUTH] Certificates ready for native TLS');
-      
-      // Try OAuth2 PKCE flow first
-      try {
-        appLog('[AUTH] Attempting OAuth2 PKCE authentication...');
-        return await authenticateWithPkce();
-      } catch (e) {
-        appLog('[AUTH] PKCE auth failed, falling back to certificate-based auth: $e');
-        // Fallback to certificate-based authentication
-        // Step 1: Get rSTS token using certificate-based mutual TLS
-        appLog('[AUTH] Requesting rSTS token from ${_getServerUrl('/RSTS/oauth2/token')}');
-        final rStsToken = await _getRstsToken();
-        appLog('[AUTH] Got rSTS token (length: ${rStsToken.length})');
-        
-        // Step 2: Exchange for SPP API token
-        appLog('[AUTH] Exchanging rSTS token for API token...');
-        final apiToken = await _exchangeRstsTokenForApiToken(rStsToken);
-        appLog('[AUTH] Got API token, expires at: ${apiToken.expiresAt}');
-        
-        _currentToken = apiToken;
-        return apiToken;
-      }
+
+      // Step 1: Get rSTS token using certificate-based mutual TLS
+      appLog('[AUTH] Requesting rSTS token from ${_getServerUrl('/RSTS/oauth2/token')}');
+      final rStsToken = await _getRstsToken();
+
+      // Step 2: Exchange for SPP API token
+      appLog('[AUTH] Exchanging rSTS token for API token...');
+      final apiToken = await _exchangeRstsTokenForApiToken(rStsToken);
+      appLog('[AUTH] Got API token, expires at: ${apiToken.expiresAt}');
+
+      _currentToken = apiToken;
+      return apiToken;
     } catch (e) {
       appLog('[AUTH] Authentication failed: $e');
       throw Exception('Authentication failed: $e');

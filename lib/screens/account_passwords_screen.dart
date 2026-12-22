@@ -11,7 +11,6 @@ import 'package:sgpwmobile/utils/app_log.dart';
 
 import '../services/database_service.dart';
 import '../services/certificate_service.dart';
-import '../services/browser_auth_service.dart';
 import 'setup_screen.dart';
 
 class AccountPasswordsScreen extends StatefulWidget {
@@ -878,7 +877,9 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     }
   }
 
-  /// Check if browser auth, certificate, key, and server address are available
+  /// Check that a server address and at least one login method are configured:
+  /// a client certificate + key for this user, or stored password credentials.
+  /// (Matches _performAuthenticationWithFallback: certificate first, then password.)
   Future<bool> _checkPrerequisites() async {
     try {
       final config = widget.configManager.config;
@@ -888,39 +889,19 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         return false;
       }
       
-      // PRIMARY: Check for browser authentication with rSTS token (new method)
-      final browserAuthService = BrowserAuthService();
-      final browserAuth = await browserAuthService.getSavedAuthData();
-      if (browserAuth != null && browserAuth.isValid && !browserAuth.isExpired) {
-        appLog('[PREREQ] Browser auth available: ${browserAuth.method}');
-        
-        // If we have an rSTS token, that's sufficient (no certificates needed)
-        if (browserAuth.method == 'webview_rsts_token' && browserAuth.token != null && browserAuth.token!.isNotEmpty) {
-          appLog('[PREREQ] ✅ rSTS token available - no certificates needed');
-          return true;
-        }
-        
-        // If it's just a WebView session marker, we need certificates as fallback
-        if (browserAuth.method == 'webview_session') {
-          appLog('[PREREQ] ⚠️ WebView session detected - checking if certificates available as fallback');
-          final cert = await _certificateService.getCertificate();
-          final key = await _certificateService.getPrivateKey();
-          if (cert == null || cert.isEmpty || key == null || key.isEmpty) {
-            appLog('[PREREQ] ✗ WebView session alone insufficient - need certificates');
-            return false;
-          }
-        }
-        return true;
-      }
-      
-      // FALLBACK: Check for certificates
-      final cert = await _certificateService.getCertificate();
-      final key = await _certificateService.getPrivateKey();
-      
-      return cert != null &&
-          cert.isNotEmpty &&
-          key != null &&
-          key.isNotEmpty;
+      // Certificate login (stored per user)
+      final cert = await _certificateService.getCertificate(username: widget.currentUsername);
+      final key = await _certificateService.getPrivateKey(username: widget.currentUsername);
+      final hasCertificate = cert != null && cert.isNotEmpty && key != null && key.isNotEmpty;
+
+      // Password login
+      final hasPasswordLogin = config.authenticationUsername != null &&
+          config.authenticationPassword != null &&
+          config.authenticationProviderName != null &&
+          config.authenticationRstsProviderId != null;
+
+      appLog('[PREREQ] certificate=$hasCertificate, passwordLogin=$hasPasswordLogin');
+      return hasCertificate || hasPasswordLogin;
     } catch (e) {
       appLog('Error checking prerequisites: $e');
       return false;
@@ -946,7 +927,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     );
   }
 
-  /// Authenticate to Safeguard API using browser auth (OAuth2 rSTS token), certificates, or password
+  /// Authenticate to Safeguard API using a client certificate, or password login as fallback
   Future<bool> _authenticateToSafeguardAPI() async {
     try {
       appLog('[AUTH] Attempting authentication...');
@@ -967,36 +948,14 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       final errorMsg = e.toString();
       String displayError = 'Authentication failed: $e';
       
-      if (errorMsg.contains('WebView') || errorMsg.contains('rSTS') || errorMsg.contains('password=null')) {
+      if (errorMsg.contains('certificate') || errorMsg.contains('Certificate')) {
         displayError = '''
-Browser authentication encountered an issue.
+Certificate login failed and no working password login is configured.
 
-✅ What you can do:
-
-**Option 1: Upload Client Certificates (Recommended)**
-1. Tap the menu button (⋮) in the top-right
-2. Go to Account Settings  
-3. Upload your client certificate and private key
-4. Return and try again
-
-**Option 2: Re-login in Browser**
-1. Go back to Setup Screen
-2. Clear the WebView (logout)
-3. Login again
-4. Click "Verify Authentication" to capture session
-5. Return here and try again
-
-📌 Client certificates are the most reliable method.
-        '''.trim();
-      } else if (errorMsg.contains('certificate') || errorMsg.contains('Certificate')) {
-        displayError = '''
-Client certificates are missing or invalid.
-
-Please upload your certificates:
-1. Tap the menu button (⋮) in the top-right
-2. Go to Account Settings  
-3. Upload your client certificate and private key
-4. Return and try again
+What you can do:
+1. Open Setup
+2. Upload your client certificate and private key, or enter password login credentials and use "Test Connection"
+3. Save and try again
         '''.trim();
       }
       
@@ -1392,7 +1351,7 @@ Please upload your certificates:
           ready = await _checkPrerequisites();
           if (!ready) {
             throw Exception(
-              'Setup incomplete - cannot proceed without certificate and key',
+              'Setup incomplete - configure a client certificate or password login',
             );
           }
         }

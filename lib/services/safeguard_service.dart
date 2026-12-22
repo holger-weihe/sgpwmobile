@@ -547,19 +547,6 @@ class SafeguardService {
     }
   }
 
-  /// Debug: Check if certificate data is valid
-  Future<void> debugCertificateStatus() async {
-    try {
-      final cert = await certificateService.getCertificate();
-      final key = await certificateService.getPrivateKey();
-      appLog('[DEBUG] Certificate loaded - Cert: ${cert != null}, Key: ${key != null}');
-      if (cert != null) appLog('[DEBUG] Cert length: ${cert.length}');
-      if (key != null) appLog('[DEBUG] Key length: ${key.length}');
-    } catch (e) {
-      appLog('[DEBUG] Error checking certificate: $e');
-    }
-  }
-
   /// Fetch folders from Safeguard API
   /// Returns map of folder ID to folder data
   Future<Map<String, dynamic>> getFolders(String endpoint) async {

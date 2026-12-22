@@ -15,7 +15,7 @@ Key features:
 - Password vault and account management screens
 - Local encrypted storage using `flutter_secure_storage` and `sqflite`
 - Biometric login support via `local_auth`
-- WebView integration and certificate handling
+- Client certificate login and server certificate pinning
 - Support for Android, iOS, macOS, Windows, and Linux
 
 ## Getting Started
@@ -96,7 +96,6 @@ Main dependencies used by the app:
 - `flutter_secure_storage`
 - `sqflite`
 - `local_auth`
-- `webview_flutter`
 - `dio`
 - `http`
 - `encrypt`

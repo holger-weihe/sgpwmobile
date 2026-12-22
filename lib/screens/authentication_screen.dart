@@ -8,11 +8,13 @@ import 'package:sgpwmobile/utils/app_log.dart';
 class AuthenticationScreen extends StatefulWidget {
   final VoidCallback onLoginSuccess;
   final Function(User)? onUserSelected;
+  final String? initialUsername;
 
   const AuthenticationScreen({
     super.key,
     required this.onLoginSuccess,
     this.onUserSelected,
+    this.initialUsername,
   });
 
   @override
@@ -39,6 +41,9 @@ class _AuthenticationScreenState extends State<AuthenticationScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialUsername != null) {
+      _usernameController.text = widget.initialUsername!;
+    }
     _initializeServices();
     _checkBiometric();
     _loadRegisteredUsers();

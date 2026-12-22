@@ -140,20 +140,26 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
             );
           }
         } else {
-          // Even if verification failed, we can still enable biometric support
+          // Cancelled or not possible: fingerprint login stays off
           setState(() {
             _errorMessage = result.message;
             _isTogglingBiometric = false;
           });
         }
       } else {
-        // Disable biometric
-        final updatedUser = _currentUser!.copyWith(
-          biometricEnabled: false,
+        // Disable biometric and delete the fingerprint-bound copy of the data key
+        final result = await _biometricAuthService.disableBiometric(
+          username: _currentUser!.username,
         );
-        await _databaseService.updateUser(updatedUser);
+        if (!result.success) {
+          setState(() {
+            _errorMessage = result.message;
+            _isTogglingBiometric = false;
+          });
+          return;
+        }
         setState(() {
-          _currentUser = updatedUser;
+          _currentUser = _currentUser!.copyWith(biometricEnabled: false);
           _isTogglingBiometric = false;
         });
         if (mounted) {
@@ -601,6 +607,10 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                       if (value ==
                                           'switch' &&
                                           !isCurrentUser) {
+                                        // Leave Account settings: the main
+                                        // screen shows the login screen.
+                                        Navigator.of(context).popUntil(
+                                            (route) => route.isFirst);
                                         widget.onUserSwitched
                                             ?.call(user);
                                       } else if (value ==

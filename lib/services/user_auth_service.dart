@@ -1,18 +1,23 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../models/user.dart';
+import 'data_encryption_service.dart';
 import 'database_service.dart';
 
 /// Service for handling user authentication and password management
 class UserAuthService {
   final DatabaseService _databaseService;
+  final DataEncryptionService _encryptionService;
 
   // Password policy constants
   static const int minPasswordLength = 8;
   static const int hashIterations = 10000; // PBKDF2-style iterations
 
-  UserAuthService({required DatabaseService databaseService})
-      : _databaseService = databaseService;
+  UserAuthService({
+    required DatabaseService databaseService,
+    DataEncryptionService? encryptionService,
+  })  : _databaseService = databaseService,
+        _encryptionService = encryptionService ?? DataEncryptionService();
 
   /// Validates password against policy requirements
   /// Returns a validation result with any error message
@@ -192,6 +197,9 @@ class UserAuthService {
         );
       }
 
+      // Unlock the data key that protects this user's cached passwords
+      await _encryptionService.unlockWithPassword(username, password);
+
       // Update last login time
       await _databaseService.updateLastLogin(username);
 
@@ -257,6 +265,10 @@ class UserAuthService {
       final newPasswordHash = _hashPassword(newPassword);
 
       // Update password in database
+      // Re-wrap the data key with the new password. If this or the update
+      // below fails, login still works; at worst the offline cache is rebuilt.
+      await _encryptionService.changePassword(username, oldPassword, newPassword);
+
       final updatedUser = user.copyWith(passwordHash: newPasswordHash);
       await _databaseService.updateUser(updatedUser);
 

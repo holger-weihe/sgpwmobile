@@ -57,6 +57,8 @@ class _AppNavigatorState extends State<AppNavigator> {
 
   // State
   User? _currentUser;
+  /// Username to pre-fill on the login screen after "Switch User".
+  String? _loginUsername;
   bool _isInitialized = false;
   bool _safeguardServiceReady = false; // Track if SafeguardService is initialized
   int _currentScreenIndex = 1; // Start at Password Vault (AccountPasswordsScreen)
@@ -175,6 +177,12 @@ class _AppNavigatorState extends State<AppNavigator> {
   }
 
   void _handleLogout() {
+    // Forget the user's data key: cached passwords stay encrypted until
+    // the next login.
+    if (_currentUser != null) {
+      DataEncryptionService.lock(_currentUser!.username);
+    }
+
     // Close database for current user before clearing state
     if (_currentUser != null) {
       _databaseService.closeDatabase(_currentUser!.username);
@@ -197,9 +205,13 @@ class _AppNavigatorState extends State<AppNavigator> {
     _configManager.clearCurrentConfig();
   }
 
+  /// Switching to another local user requires that user to log in (password
+  /// or fingerprint), which also unlocks their data key.
   Future<void> _handleUserSwitch(User newUser) async {
     _handleLogout();
-    await _onLoginSuccess(newUser);
+    setState(() {
+      _loginUsername = newUser.username;
+    });
   }
 
   @override
@@ -226,6 +238,8 @@ class _AppNavigatorState extends State<AppNavigator> {
     // If not logged in, show authentication screen
     if (_currentUser == null) {
       return AuthenticationScreen(
+        key: ValueKey(_loginUsername),
+        initialUsername: _loginUsername,
         onLoginSuccess: () {
           // Callback when login is successful (no-op, state already updated in _onLoginSuccess)
         },

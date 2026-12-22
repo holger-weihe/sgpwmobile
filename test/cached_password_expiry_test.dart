@@ -26,8 +26,13 @@ void main() {
   late FakeDatabaseService db;
   late SafeguardService service;
 
-  setUp(() {
+  setUp(() async {
     FlutterSecureStorage.setMockInitialValues({});
+    DataEncryptionService.lockAll();
+    // Cached passwords can only be written and read while the user's data
+    // key is unlocked (after login).
+    await DataEncryptionService(pbkdf2Iterations: 1000)
+        .unlockWithPassword('alice', 'app-password');
     db = FakeDatabaseService();
     service = SafeguardService(
       serverAddress: 'spp.example.com',

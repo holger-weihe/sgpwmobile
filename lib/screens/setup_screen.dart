@@ -217,7 +217,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
   Future<void> _pickCertificate() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pem', 'crt', 'cer'],
       );
@@ -247,7 +247,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
   Future<void> _pickPrivateKey() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['pem', 'key'],
       );

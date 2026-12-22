@@ -53,17 +53,17 @@ extension _VaultCards on _AccountPasswordsScreenState {
                         children: [
                           SingleChildScrollView(
                             padding: const EdgeInsets.all(16),
-                            child: _buildAccountCardWithLocalState(
+                            child: _buildAccountCard(
                               account,
                               'dialog_account_${account['Id']}',
-                              context,
-                              localShowPassword ?? false,
-                              (show) {
+                              initiallyExpanded: true,
+                              passwordVisible: localShowPassword,
+                              onPasswordVisibleChanged: (show) {
                                 setDialogState(() {
                                   localShowPassword = show;
                                 });
                               },
-                              (String field) {
+                              onCopied: (String field) {
                                 // Show copy notification
                                 setDialogState(() {
                                   copiedNotification = field;
@@ -213,7 +213,21 @@ extension _VaultCards on _AccountPasswordsScreenState {
     );
   }
 
-  Widget _buildAccountCard(Map<String, dynamic> account, String accountKey) {
+  /// One account's card, used in the tree view, the account list and the
+  /// account details dialog.
+  ///
+  /// By default the card expands when it matched the search, and password
+  /// visibility is kept per account for the whole screen. The details dialog
+  /// passes [initiallyExpanded], its own [passwordVisible] state with
+  /// [onPasswordVisibleChanged], and [onCopied] to show its copy notice.
+  Widget _buildAccountCard(
+    Map<String, dynamic> account,
+    String accountKey, {
+    bool? initiallyExpanded,
+    bool? passwordVisible,
+    ValueChanged<bool>? onPasswordVisibleChanged,
+    ValueChanged<String>? onCopied,
+  }) {
     appLog('[ACCOUNT_CARD] Rendering account card with data: ${account.keys.toList()}');
     appLog('[ACCOUNT_CARD] Full account object: $account');
     
@@ -332,8 +346,8 @@ extension _VaultCards on _AccountPasswordsScreenState {
          !passwordData.containsKey('error') &&
          passwordData['status'] != 'offline' &&
          !isPasswordExpired);
-    final showPassword = _passwordVisibility[accountId] ?? false;
-    
+    final showPassword = passwordVisible ?? (_passwordVisibility[accountId] ?? false);
+
     appLog('[ACCOUNT_CARD] Password status: isLoading=$isLoading, hasPassword=$hasPassword, password.isEmpty=${password.isEmpty}, passwordData.keys=${passwordData.keys.toList()}, isPasswordExpired=$isPasswordExpired');
 
     return Container(
@@ -345,7 +359,7 @@ extension _VaultCards on _AccountPasswordsScreenState {
       ),
       child: ExpansionTile(
         key: ValueKey('$accountKey:${_searchQuery.hashCode}'),
-        initiallyExpanded: account['_searchMatched'] ?? false,
+        initiallyExpanded: initiallyExpanded ?? (account['_searchMatched'] ?? false),
         title: Row(
           mainAxisSize: MainAxisSize.max,
           children: [
@@ -356,301 +370,6 @@ extension _VaultCards on _AccountPasswordsScreenState {
               )
             else
               Icon(Icons.lock, size: 18, color: Colors.blue.shade700),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                name,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Entry Details Section
-                Text(
-                  'Entry Details',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.grey.shade700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _buildDetailRow('Account Name', accountName),
-                const SizedBox(height: 8),
-                if (url.isNotEmpty)
-                  _buildDetailRow('URL', url)
-                else
-                  _buildDetailRow('URL', '(Not set)'),
-                const SizedBox(height: 8),
-                if (notes.isNotEmpty)
-                  _buildDetailRow('Notes', notes)
-                else
-                  _buildDetailRow('Notes', '(Not set)'),
-                const SizedBox(height: 8),
-                if (createdDate != null)
-                  _buildDetailRow('Created', formatDateTime(createdDate))
-                else
-                  _buildDetailRow('Created', '(Not available)'),
-                const SizedBox(height: 8),
-                if (expirationDate != null)
-                  _buildDetailRow(
-                    'Expiration',
-                    formatDateTime(expirationDate),
-                    isWarning: isAccountExpired,
-                  )
-                else
-                  _buildDetailRow('Expiration', '(No expiration)'),
-                if (hasPassword)
-                  const SizedBox(height: 16)
-                else
-                  const SizedBox(height: 0),
-                if (hasPassword) ...[
-                  if (isLoading)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation<Color>(
-                                Colors.blue.shade700,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Loading password...',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey.shade500,
-                              fontStyle: FontStyle.italic,
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (password.isNotEmpty) ...[
-                    Row(
-                      children: [
-                        IconButton(
-                          icon: Icon(
-                            showPassword
-                                ? Icons.visibility_off
-                                : Icons.visibility,
-                            size: 18,
-                            color: Colors.blue.shade700,
-                          ),
-                          onPressed: () => _togglePasswordVisibility(accountId),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          icon: Icon(Icons.content_copy, size: 16, color: Colors.grey.shade600),
-                          onPressed: () => _copyToClipboard(password),
-                          padding: const EdgeInsets.all(0),
-                          constraints: const BoxConstraints(),
-                          tooltip: 'Copy to clipboard',
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Password',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: Colors.grey.shade200),
-                      ),
-                      child: showPassword
-                          ? RichText(
-                              text: TextSpan(
-                                children: buildColoredPasswordSpans(password),
-                              ),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : Text(
-                              maskPassword(password),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontFamily: 'monospace',
-                              ),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.blue.shade50,
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: Colors.blue.shade100),
-                      ),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          buildColorLegendItem('Numbers', Colors.orange),
-                          buildColorLegendItem('Special', Colors.blue),
-                          buildColorLegendItem('Upper', Colors.black),
-                          buildColorLegendItem('Lower', Colors.red),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ] else if (passwordData.containsKey('error')) ...[
-                    Text(
-                      'Error loading password: ${passwordData['error']}',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.red.shade600,
-                      ),
-                    ),
-                  ] else if (password.isEmpty && passwordData['status'] == 'offline') ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.shade50,
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: Colors.amber.shade200),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.info_outline,
-                            size: 16,
-                            color: Colors.amber.shade700,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Password not available. No cached password for this account.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.amber.shade700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Build account card with local visibility state (for dialogs)
-  Widget _buildAccountCardWithLocalState(
-    Map<String, dynamic> account,
-    String accountKey,
-    BuildContext dialogContext,
-    bool localShowPassword,
-    Function(bool) onShowPasswordChanged,
-    Function(String) onCopied,
-  ) {
-    appLog('[ACCOUNT_CARD_LOCAL] Rendering account card with local state');
-    
-    final name = account['Name'] ?? 'Unknown';
-    final accountName = account['AccountName'] ?? 'Unknown Account';
-    final url = account['Url'] ?? '';
-    final notes = account['Notes'] ?? '';
-    final hasPassword = account['HasPassword'] ?? false;
-    final accountId = account['Id']?.toString() ?? '';
-
-    // Extract date information
-    var createdDateStr = account['CreatedDate'] as String?;
-    var expirationDateStr = account['ExpirationDate'] as String?;
-    
-    // If dates are missing and we're in offline mode, try to look them up from _accountsById
-    if ((createdDateStr == null || expirationDateStr == null) && _isOfflineMode && accountId.isNotEmpty) {
-      appLog('[ACCOUNT_CARD_LOCAL] Dates missing, looking up in _accountsById for accountId=$accountId');
-      if (_accountsById.containsKey(accountId)) {
-        final cachedAccountData = _accountsById[accountId];
-        if (cachedAccountData != null) {
-          if (createdDateStr == null) {
-            createdDateStr = cachedAccountData['CreatedDate'] as String?;
-            appLog('[ACCOUNT_CARD_LOCAL] Found CreatedDate from _accountsById: $createdDateStr');
-          }
-          if (expirationDateStr == null) {
-            expirationDateStr = cachedAccountData['ExpirationDate'] as String?;
-            appLog('[ACCOUNT_CARD_LOCAL] Found ExpirationDate from _accountsById: $expirationDateStr');
-          }
-        }
-      }
-    }
-    
-    final createdDate = createdDateStr != null ? DateTime.tryParse(createdDateStr) : null;
-    final expirationDate = expirationDateStr != null ? DateTime.tryParse(expirationDateStr) : null;
-    final isAccountExpired = expirationDate != null && DateTime.now().isAfter(expirationDate);
-
-    // If this account has a password and we need to load it, do it now
-    if (hasPassword && !_passwordCache.containsKey(accountId)) {
-      _fetchPasswordIfNeeded(account);
-    }
-
-    final passwordData = _passwordCache[accountId] ?? {};
-    final passwordRaw = passwordData['Password'] ?? passwordData['password'] ?? '';
-    
-    // Expiry is shown from the account's ExpirationDate, not encoded in the password
-    final String password = passwordRaw;
-    
-    // 'account_expired' status marks an expired account with no usable password
-    final isAccountExpiredStatus = passwordData['status'] == 'account_expired';
-    final isPasswordExpired = isAccountExpiredStatus;
-    
-    final isLoading =
-        passwordData['status'] == 'loading' ||
-        (hasPassword && password.isEmpty && 
-         !passwordData.containsKey('error') &&
-         passwordData['status'] != 'offline' &&
-         !isPasswordExpired);
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
-      decoration: BoxDecoration(
-        border: Border.all(color: Colors.grey.shade300),
-        borderRadius: BorderRadius.circular(8),
-        color: Colors.white,
-      ),
-      child: ExpansionTile(
-        key: ValueKey('$accountKey:${_searchQuery.hashCode}'),
-        initiallyExpanded: true,
-        title: Row(
-          children: [
-            Icon(Icons.lock, size: 18, color: Colors.blue.shade700),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
@@ -744,13 +463,15 @@ extension _VaultCards on _AccountPasswordsScreenState {
                       children: [
                         IconButton(
                           icon: Icon(
-                            localShowPassword
+                            showPassword
                                 ? Icons.visibility_off
                                 : Icons.visibility,
                             size: 18,
                             color: Colors.blue.shade700,
                           ),
-                          onPressed: () => onShowPasswordChanged(!localShowPassword),
+                          onPressed: () => onPasswordVisibleChanged != null
+                              ? onPasswordVisibleChanged(!showPassword)
+                              : _togglePasswordVisibility(accountId),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
                         ),
@@ -758,8 +479,8 @@ extension _VaultCards on _AccountPasswordsScreenState {
                         IconButton(
                           icon: Icon(Icons.content_copy, size: 16, color: Colors.grey.shade600),
                           onPressed: () {
-                            Clipboard.setData(ClipboardData(text: password));
-                            onCopied('password');
+                            _copyToClipboard(password);
+                            onCopied?.call('Password');
                           },
                           padding: const EdgeInsets.all(0),
                           constraints: const BoxConstraints(),
@@ -785,7 +506,7 @@ extension _VaultCards on _AccountPasswordsScreenState {
                         borderRadius: BorderRadius.circular(4),
                         border: Border.all(color: Colors.grey.shade200),
                       ),
-                      child: localShowPassword
+                      child: showPassword
                           ? RichText(
                               text: TextSpan(
                                 children: buildColoredPasswordSpans(password),

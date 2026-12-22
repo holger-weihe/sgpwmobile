@@ -826,21 +826,23 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
             appLog('[MODE_SWITCH] All passwords fetched and cached, online mode ready');
           } else {
             appLog('[MODE_SWITCH] ℹ️  No accounts in online vault - online mode ready with empty account list');
+            // The vault is empty, so no cached password is still valid
+            await _removeStaleCachedPasswords(<String>{});
           }
           
           // CRITICAL: Persist accounts to database for offline access
           appLog('[MODE_SWITCH] Persisting all accounts to database for offline access...');
           if (widget.currentUsername != null) {
-            // IMPORTANT: Clear ALL offline data first (tree + accounts + passwords)
-            // This ensures complete replacement of offline data with online data
-            appLog('[MODE_SWITCH] 🗑️  Clearing all existing offline data for ${widget.currentUsername}...');
+            // IMPORTANT: Clear the offline tree and account structure first so
+            // it is completely replaced with the online data. Cached passwords
+            // are NOT cleared here: _fetchAllPasswordsEagerly() has just
+            // refreshed them and already removed entries for deleted accounts.
+            appLog('[MODE_SWITCH] 🗑️  Clearing offline tree and accounts for ${widget.currentUsername}...');
             try {
               await _databaseService.deleteAccountTreeForUser(widget.currentUsername!);
               appLog('[MODE_SWITCH] ✓ Deleted tree nodes for user');
               await _databaseService.deleteCachedAccountsForUser(widget.currentUsername!);
               appLog('[MODE_SWITCH] ✓ Deleted cached accounts for user');
-              await _databaseService.deleteCachedPasswordsForUser(widget.currentUsername!);
-              appLog('[MODE_SWITCH] ✓ Deleted cached passwords for user');
             } catch (e) {
               appLog('[MODE_SWITCH] ⚠️  Error clearing offline data: $e');
             }
@@ -1791,19 +1793,11 @@ What you can do:
     appLog('[FETCH_ALL] 🔒 LOCK ACQUIRED: Preventing concurrent password fetches');
     
     try {
-      appLog('[FETCH_ALL] === START (BATCH MODE WITH EXPLICIT FLUSH & CLEANUP) ===');
-      
-      // CLEANUP: Delete old cached passwords for this user to avoid stale data
-      if (_safeguardService.databaseService != null && widget.currentUsername != null) {
-        appLog('[FETCH_ALL] 🧹 Cleaning up old cached passwords for username=${widget.currentUsername}...');
-        try {
-          await _safeguardService.databaseService!.deleteCachedPasswordsForUser(widget.currentUsername!);
-          appLog('[FETCH_ALL] ✅ Cleaned up old passwords');
-        } catch (e) {
-          appLog('[FETCH_ALL] ⚠️ Could not clean up old passwords: $e');
-        }
-      }
-      
+      appLog('[FETCH_ALL] === START ===');
+      // The existing offline cache is NOT cleared up front: a failed or partial
+      // fetch must not leave the user without offline passwords. Each fetched
+      // password replaces its cached copy; stale entries are removed at the end.
+
       // Collect ALL accounts from both flat list AND tree structure
       final collectedAccounts = <String, Map<String, dynamic>>{};
       
@@ -1861,13 +1855,27 @@ What you can do:
       
       appLog('[FETCH_ALL] === PHASE 1 COMPLETE: Fetched ${accountsToCache.length}/$totalToFetch passwords ===');
       
+      // Accounts that currently have a password in the vault; cached passwords
+      // for any other account (removed, access revoked, no password) are stale.
+      final currentPasswordAccountIds = collectedAccounts.entries
+          .where((e) => (e.value['HasPassword'] ?? false) == true)
+          .map((e) => e.key)
+          .toSet();
+
       if (accountsToCache.isEmpty) {
-        appLog('[FETCH_ALL] ⚠️ No passwords to cache, returning early');
+        if (totalToFetch > 0) {
+          // Every fetch failed - most likely a connection or login problem.
+          // Keep the existing offline cache untouched.
+          appLog('[FETCH_ALL] ⚠️ All $totalToFetch password fetches failed, keeping existing offline cache');
+        } else {
+          // The vault has no accounts with passwords: nothing should stay cached
+          await _removeStaleCachedPasswords(currentPasswordAccountIds);
+        }
         return;
       }
-      
-      // PHASE 2: Cache ALL passwords sequentially with LONG delays to ensure SQLite commits
-      appLog('[FETCH_ALL] === PHASE 2: Sequential caching to database with extended commit delays ===');
+
+      // PHASE 2: Cache passwords (each insert replaces the account's previous copy)
+      appLog('[FETCH_ALL] === PHASE 2: Caching passwords to database ===');
       int s = 0, f = 0;
       for (final id in accountsToCache) {
         try {
@@ -1889,11 +1897,9 @@ What you can do:
             accountExpirationDate: accountExpirationDate,
             accountCreatedDate: accountCreatedDate,
           );
-          appLog('[FETCH_ALL] ⏳ Cache complete for $id (${DateTime.now().difference(cacheStartTime).inMilliseconds}ms), flushing...');
-          // CRITICAL: Wait 1500ms to allow SQLite to fully commit to persistent storage
-          await Future.delayed(const Duration(milliseconds: 1500));
-          appLog('[FETCH_ALL] ✓ Flush complete for $id');
-          
+          // No delay needed: sqflite has committed the write when the call returns
+          appLog('[FETCH_ALL] ✓ Cached $id (${DateTime.now().difference(cacheStartTime).inMilliseconds}ms)');
+
           // Update memory cache with actual password
           appLog('[FETCH_ALL] 🔄 [BEFORE setState] _passwordCache[$id] = ${_redactCacheEntry(_passwordCache[id])}');
           appLog('[FETCH_ALL] 🔄 [UPDATING] Setting password for $id to length=${passwordsToCache[id]!.length}');
@@ -1919,18 +1925,42 @@ What you can do:
       }
       
       appLog('[FETCH_ALL] === END: $s stored, $f failed ===');
-      
+
+      // Remove cached passwords for accounts no longer in the vault. Accounts
+      // whose fetch failed this time keep their previous cached copy.
+      await _removeStaleCachedPasswords(currentPasswordAccountIds);
+
       // DIAGNOSTIC: Dump database state after caching complete
       if (_safeguardService.databaseService != null && widget.currentUsername != null) {
-        // Wait extra time to ensure all SQLite commits are persisted to disk
-        appLog('[FETCH_ALL] ⏳ Waiting 2000ms for SQLite to fully flush to disk...');
-        await Future.delayed(const Duration(milliseconds: 2000));
-        appLog('[FETCH_ALL] ✓ Proceeding to diagnostic dump');
         await _safeguardService.databaseService!.diagnosticDump(widget.currentUsername!);
       }
     } finally {
       _isFetchingAllPasswords = false; // ← LOCK RELEASED
       appLog('[FETCH_ALL] 🔓 LOCK RELEASED: Concurrent caching now allowed');
+    }
+  }
+
+  /// Delete cached passwords for accounts that are not in [currentAccountIds]
+  /// (removed from the vault, access revoked, or no longer having a password).
+  Future<void> _removeStaleCachedPasswords(Set<String> currentAccountIds) async {
+    final db = _safeguardService.databaseService;
+    final username = widget.currentUsername;
+    if (db == null || username == null) return;
+
+    try {
+      final cached = await db.getCachedPasswordsForUser(username);
+      var removed = 0;
+      for (final entry in cached) {
+        if (!currentAccountIds.contains(entry.accountId)) {
+          await db.deleteCachedPassword(username, entry.accountId);
+          removed++;
+        }
+      }
+      if (removed > 0) {
+        appLog('[FETCH_ALL] 🧹 Removed $removed stale cached password(s)');
+      }
+    } catch (e) {
+      appLog('[FETCH_ALL] ⚠️ Could not remove stale cached passwords: $e');
     }
   }
   

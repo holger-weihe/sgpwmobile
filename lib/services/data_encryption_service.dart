@@ -5,8 +5,8 @@ import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:pointycastle/export.dart' as pc;
 import '../utils/app_log.dart';
+import '../utils/pbkdf2.dart';
 
 /// Encrypts sensitive data stored in the local database (cached passwords).
 ///
@@ -233,9 +233,8 @@ class DataEncryptionService {
     return encrypt.Key(Uint8List.fromList(bytes));
   }
 
-  /// PBKDF2 is slow on purpose; run it off the UI thread.
   static Future<Uint8List> _deriveKek(String password, Uint8List salt, int iterations) =>
-      compute(_pbkdf2, _KdfInput(password, salt, iterations));
+      pbkdf2Sha256(password, salt, iterations);
 
   Future<encrypt.Key?> _readLegacyKey(String username) async {
     try {
@@ -360,19 +359,6 @@ class DataEncryptionService {
       return false;
     }
   }
-}
-
-class _KdfInput {
-  final String password;
-  final Uint8List salt;
-  final int iterations;
-  const _KdfInput(this.password, this.salt, this.iterations);
-}
-
-Uint8List _pbkdf2(_KdfInput input) {
-  final derivator = pc.PBKDF2KeyDerivator(pc.HMac(pc.SHA256Digest(), 64))
-    ..init(pc.Pbkdf2Parameters(input.salt, input.iterations, 32));
-  return derivator.process(Uint8List.fromList(utf8.encode(input.password)));
 }
 
 /// Wraps the data key with a key that only a fingerprint can unlock.

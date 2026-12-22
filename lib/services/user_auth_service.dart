@@ -1,23 +1,32 @@
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import '../models/user.dart';
 import 'data_encryption_service.dart';
 import 'database_service.dart';
+import '../utils/pbkdf2.dart';
 
 /// Service for handling user authentication and password management
 class UserAuthService {
   final DatabaseService _databaseService;
   final DataEncryptionService _encryptionService;
+  final int _hashIterations;
 
   // Password policy constants
   static const int minPasswordLength = 8;
-  static const int hashIterations = 10000; // PBKDF2-style iterations
+  static const String _hashScheme = 'pbkdf2-sha256';
+  // Stored in each hash, so it can be raised later: older hashes are
+  // replaced at the next successful login.
+  static const int defaultHashIterations = 100000;
 
   UserAuthService({
     required DatabaseService databaseService,
     DataEncryptionService? encryptionService,
+    int hashIterations = defaultHashIterations,
   })  : _databaseService = databaseService,
-        _encryptionService = encryptionService ?? DataEncryptionService();
+        _encryptionService = encryptionService ?? DataEncryptionService(),
+        _hashIterations = hashIterations;
 
   /// Validates password against policy requirements
   /// Returns a validation result with any error message
@@ -72,42 +81,51 @@ class UserAuthService {
     return ValidationResult(isValid: true);
   }
 
-  /// Hash a password with salt using PBKDF2-style approach
-  /// Returns a hash string in format: salt:hash
-  String _hashPassword(String password, {String? salt}) {
-    salt ??= _generateSalt();
-
-    // Simulate PBKDF2 with multiple SHA256 iterations
-    String hash = password;
-    for (int i = 0; i < hashIterations; i++) {
-      hash = sha256.convert(utf8.encode(hash + salt)).toString();
-    }
-
-    return '$salt:$hash';
+  /// Hash a password: PBKDF2-HMAC-SHA256 with a random 16-byte salt.
+  /// Format: `pbkdf2-sha256$<iterations>$<base64 salt>$<base64 hash>`
+  Future<String> _hashPassword(String password) async {
+    final random = Random.secure();
+    final salt = Uint8List.fromList(List<int>.generate(16, (_) => random.nextInt(256)));
+    final hash = await pbkdf2Sha256(password, salt, _hashIterations);
+    return '$_hashScheme\$$_hashIterations\$${base64.encode(salt)}\$${base64.encode(hash)}';
   }
 
-  /// Generate a random salt
-  String _generateSalt() {
-    final random = DateTime.now().millisecondsSinceEpoch.toString() +
-        DateTime.now().microsecond.toString();
-    return sha256.convert(utf8.encode(random)).toString().substring(0, 16);
-  }
-
-  /// Verify a password against its hash
-  bool _verifyPassword(String password, String passwordHash) {
-    final parts = passwordHash.split(':');
-    if (parts.length != 2) {
+  /// Verify a password against a stored hash (current or legacy format).
+  Future<bool> _verifyPassword(String password, String passwordHash) async {
+    try {
+      if (passwordHash.startsWith('$_hashScheme\$')) {
+        final parts = passwordHash.split('\$');
+        if (parts.length != 4) return false;
+        final iterations = int.parse(parts[1]);
+        final salt = base64.decode(parts[2]);
+        final expected = base64.decode(parts[3]);
+        final actual = await pbkdf2Sha256(password, salt, iterations, length: expected.length);
+        return constantTimeEquals(actual, expected);
+      }
+      return _verifyLegacyPassword(password, passwordHash);
+    } catch (_) {
       return false;
     }
+  }
 
+  /// True if [passwordHash] should be replaced at the next successful login.
+  bool _needsRehash(String passwordHash) {
+    if (!passwordHash.startsWith('$_hashScheme\$')) return true;
+    final parts = passwordHash.split('\$');
+    return parts.length != 4 || (int.tryParse(parts[1]) ?? 0) < _hashIterations;
+  }
+
+  /// Format used by earlier versions: `<salt>:<hex>`, 10,000 rounds of
+  /// SHA-256 over hex string + salt. Only verified, never written.
+  static bool _verifyLegacyPassword(String password, String passwordHash) {
+    final parts = passwordHash.split(':');
+    if (parts.length != 2) return false;
     final salt = parts[0];
-    final storedHash = parts[1];
-
-    final computedHash = _hashPassword(password, salt: salt);
-    final computedHashParts = computedHash.split(':');
-    final computedHashValue = computedHashParts[1];
-
-    return computedHashValue == storedHash;
+    var hash = password;
+    for (var i = 0; i < 10000; i++) {
+      hash = sha256.convert(utf8.encode(hash + salt)).toString();
+    }
+    return constantTimeEquals(utf8.encode(hash), utf8.encode(parts[1]));
   }
 
   /// Register a new user
@@ -145,7 +163,7 @@ class UserAuthService {
       }
 
       // Hash the password
-      final passwordHash = _hashPassword(password);
+      final passwordHash = await _hashPassword(password);
 
       // Create new user
       final user = User(
@@ -190,10 +208,17 @@ class UserAuthService {
       }
 
       // Verify password
-      if (!_verifyPassword(password, user.passwordHash)) {
+      if (!await _verifyPassword(password, user.passwordHash)) {
         return AuthResult(
           success: false,
           message: 'Invalid password',
+        );
+      }
+
+      // Replace a hash in an older or weaker format now that we have the password
+      if (_needsRehash(user.passwordHash)) {
+        await _databaseService.updateUser(
+          user.copyWith(passwordHash: await _hashPassword(password)),
         );
       }
 
@@ -237,7 +262,7 @@ class UserAuthService {
       }
 
       // Verify old password
-      if (!_verifyPassword(oldPassword, user.passwordHash)) {
+      if (!await _verifyPassword(oldPassword, user.passwordHash)) {
         return AuthResult(
           success: false,
           message: 'Current password is incorrect',
@@ -262,7 +287,7 @@ class UserAuthService {
       }
 
       // Hash the new password
-      final newPasswordHash = _hashPassword(newPassword);
+      final newPasswordHash = await _hashPassword(newPassword);
 
       // Update password in database
       // Re-wrap the data key with the new password. If this or the update
@@ -303,7 +328,7 @@ class UserAuthService {
       }
 
       // Verify password for security
-      if (!_verifyPassword(password, user.passwordHash)) {
+      if (!await _verifyPassword(password, user.passwordHash)) {
         return AuthResult(
           success: false,
           message: 'Password is incorrect. User not deleted.',

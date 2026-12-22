@@ -11,6 +11,7 @@ import 'certificate_service.dart';
 import 'database_service.dart';
 import 'data_encryption_service.dart';
 import 'tls_trust.dart';
+import 'browser_login.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
 
 class SafeguardService {
@@ -194,6 +195,103 @@ class SafeguardService {
     } catch (e) {
       appLog('[RSTS] ✗ Error: $e');
       rethrow;
+    }
+  }
+
+  /// Browser login: OAuth 2.0 authorization code with PKCE, the login the
+  /// Safeguard documentation recommends for interactive clients. The user
+  /// logs in on the appliance's own rSTS page, so any identity provider and
+  /// multi-factor setup the appliance offers works, and the app never sees
+  /// the password.
+  ///
+  /// [openBrowser] shows the given URL to the user and returns false if it
+  /// could not. [closeBrowser] is called once the code has arrived, to hide
+  /// an in-app browser again. [rstsProviderId] and [loginHint] are optional
+  /// hints for the rSTS login page.
+  Future<AuthToken> authenticateWithBrowser({
+    required Future<bool> Function(Uri url) openBrowser,
+    Future<void> Function()? closeBrowser,
+    String? rstsProviderId,
+    String? loginHint,
+    Duration timeout = const Duration(minutes: 5),
+  }) async {
+    final pkce = PkcePair.generate();
+    final receiver = await LoopbackCodeReceiver.start(timeout: timeout);
+    try {
+      final authorizeUri = buildRstsAuthorizeUri(
+        serverAddress: serverAddress,
+        codeChallenge: pkce.challenge,
+        port: receiver.port,
+        rstsProviderId: rstsProviderId,
+        username: loginHint,
+      );
+      appLog('[AUTH_BROWSER] Opening rSTS login page (listener on port ${receiver.port})');
+      if (!await openBrowser(authorizeUri)) {
+        throw BrowserLoginException('Could not open a browser for the Safeguard login.');
+      }
+
+      final code = await receiver.code;
+      appLog('[AUTH_BROWSER] ✓ Authorization code received');
+      if (closeBrowser != null) {
+        try {
+          await closeBrowser();
+        } catch (_) {
+          // Nothing to close, or the platform can't: the user closes it.
+        }
+      }
+
+      final rstsToken = await _exchangeAuthorizationCode(code, pkce.verifier);
+      appLog('[AUTH_BROWSER] ✓ Got RSTS token');
+
+      final apiToken = await _exchangeRstsTokenForApiToken(rstsToken);
+      await _verifyApiTokenWorks(apiToken.userToken);
+      appLog('[AUTH_BROWSER] ✓ Browser login complete, token expires at: ${apiToken.expiresAt}');
+
+      _currentToken = apiToken;
+      return apiToken;
+    } catch (e) {
+      appLog('[AUTH_BROWSER] ✗ Browser login failed: $e');
+      rethrow;
+    } finally {
+      receiver.close();
+    }
+  }
+
+  /// Exchange the authorization code and PKCE verifier for an rSTS token.
+  Future<String> _exchangeAuthorizationCode(String code, String codeVerifier) async {
+    final url = _getServerUrl('/RSTS/oauth2/token');
+    final dio = TlsTrust.createDio(pinnedSha256: pinnedCertSha256);
+    try {
+      final response = await dio.post(
+        url,
+        data: jsonEncode({
+          'grant_type': 'authorization_code',
+          'redirect_uri': rstsInstalledAppRedirectUri,
+          'code': code,
+          'code_verifier': codeVerifier,
+        }),
+        options: Options(
+          contentType: 'application/json',
+          headers: {
+            'Accept': 'application/json',
+            'User-Agent': 'SGPWMobile/1.0',
+          },
+        ),
+      );
+      final data = response.data;
+      final token = data is Map ? data['access_token'] as String? : null;
+      if (response.statusCode == 200 && token != null && token.isNotEmpty) {
+        return token;
+      }
+      throw BrowserLoginException(
+          'The appliance did not return a token for the browser login (${response.statusCode}).');
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      appLog('[AUTH_BROWSER] ✗ Code exchange failed: ${status ?? e.type}');
+      if (TlsTrust.isCertificateError(e)) rethrow;
+      throw BrowserLoginException(status != null
+          ? 'The appliance rejected the browser login ($status).'
+          : 'Could not reach the appliance to finish the browser login.');
     }
   }
 

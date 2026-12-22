@@ -8,6 +8,7 @@ import '../models/auth_token.dart';
 import '../services/configuration_manager.dart';
 import '../services/safeguard_service.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
+import 'package:sgpwmobile/utils/login_browser.dart';
 
 import '../services/database_service.dart';
 import '../services/certificate_service.dart';
@@ -164,10 +165,28 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
       return token;
     } catch (certError) {
       appLog('[AUTH_FALLBACK] ⚠️ Certificate auth failed: $certError');
-      
-      // Step 2: Password login. The password is never stored: ask the user
-      // for it, use it for this one login, and keep only the token in memory.
+
       final config = widget.configManager.config;
+
+      // Step 2a: Browser login (authorization code with PKCE), if chosen in
+      // Setup. The user logs in on the appliance's own login page.
+      if (config != null && config.browserLogin) {
+        if (!await _confirmBrowserLogin()) {
+          throw Exception('Browser login cancelled');
+        }
+        appLog('[AUTH_FALLBACK] Step 2: Attempting browser login...');
+        final token = await _safeguardService.authenticateWithBrowser(
+          openBrowser: openLoginBrowser,
+          closeBrowser: closeLoginBrowser,
+          rstsProviderId: config.authenticationRstsProviderId,
+          loginHint: config.authenticationUsername,
+        );
+        appLog('[AUTH_FALLBACK] ✅ Browser login successful');
+        return token;
+      }
+
+      // Step 2b: Password login. The password is never stored: ask the user
+      // for it, use it for this one login, and keep only the token in memory.
       if (config?.authenticationUsername != null &&
           config?.authenticationProviderName != null &&
           config?.authenticationRstsProviderId != null) {
@@ -194,6 +213,34 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         throw Exception('Certificate auth failed and no password login is configured. Certificate error: $certError');
       }
     }
+  }
+
+  /// Tell the user the Safeguard login opens in a browser. Returns false if
+  /// they cancel (the app then stays offline).
+  Future<bool> _confirmBrowserLogin() async {
+    if (!mounted) return false;
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Log in to Safeguard'),
+        content: const Text(
+          'The Safeguard login page opens in a browser. '
+          'After logging in there, return to this app.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 
   /// Ask the user for their Safeguard password. Returns null if cancelled.
@@ -940,8 +987,11 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
           config.authenticationProviderName != null &&
           config.authenticationRstsProviderId != null;
 
-      appLog('[PREREQ] certificate=$hasCertificate, passwordLogin=$hasPasswordLogin');
-      return hasCertificate || hasPasswordLogin;
+      // Browser login needs nothing stored but the server address
+      final hasBrowserLogin = config.browserLogin;
+
+      appLog('[PREREQ] certificate=$hasCertificate, passwordLogin=$hasPasswordLogin, browserLogin=$hasBrowserLogin');
+      return hasCertificate || hasPasswordLogin || hasBrowserLogin;
     } catch (e) {
       appLog('Error checking prerequisites: $e');
       return false;

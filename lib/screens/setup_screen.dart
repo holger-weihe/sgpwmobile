@@ -12,6 +12,7 @@ import '../services/avatar_service.dart';
 import '../services/safeguard_service.dart';
 import '../services/tls_trust.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
+import 'package:sgpwmobile/utils/login_browser.dart';
 
 class SetupScreen extends StatefulWidget {
   final ConfigurationManager configManager;
@@ -61,6 +62,8 @@ class _SetupScreenState extends State<SetupScreen> {
   // RSTS provider ID saved with the restored provider, used until the
   // provider list has been fetched from the server again.
   String? _savedRstsProviderId;
+  // Log in to Safeguard in a browser (authorization code with PKCE)
+  bool _browserLogin = false;
   AuthToken? _currentAuthToken;
 
   // Server TLS certificate trust
@@ -87,6 +90,7 @@ class _SetupScreenState extends State<SetupScreen> {
       _serverAddressController.text = cleanedAddress;
       _pinnedCertSha256 = config.pinnedCertSha256;
       _pinnedForAddress = cleanedAddress;
+      _browserLogin = config.browserLogin;
 
       // Load saved password authentication credentials
       if (config.authenticationProviderName != null) {
@@ -354,6 +358,7 @@ class _SetupScreenState extends State<SetupScreen> {
           _selectedProviderData = null;
           _currentAuthToken = null;
           _savedRstsProviderId = null;
+          _browserLogin = false;
           // Clear the password auth token from SafeguardService too
           if (widget.safeguardService != null) {
             widget.safeguardService!.setPasswordAuthToken(null);
@@ -422,6 +427,7 @@ class _SetupScreenState extends State<SetupScreen> {
         authenticationRstsProviderId: rstsProviderId,
         authenticationUsername: _passwordLoginUsernameController.text.isNotEmpty ? _passwordLoginUsernameController.text : null,
         pinnedCertSha256: _pinnedCertSha256,
+        browserLogin: _browserLogin,
       );
 
       await widget.configManager.saveConfig(config, username: widget.currentUsername);
@@ -644,6 +650,64 @@ class _SetupScreenState extends State<SetupScreen> {
             ? 'Test connection failed: the server certificate is not trusted. '
                 'Use "Check server certificate" to review and trust it.'
             : 'Test connection failed: ${e.toString()}';
+        _isLoading = false;
+      });
+    }
+  }
+
+  /// Log in to Safeguard in a browser (authorization code with PKCE) and
+  /// keep the token in memory, like the password login test.
+  Future<void> _testBrowserLogin() async {
+    final serverAddress = _serverAddressController.text.trim();
+    if (serverAddress.isEmpty) {
+      setState(() => _errorMessage = 'Please enter a server address');
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      final safeguardService = SafeguardService(
+        serverAddress: serverAddress,
+        certificateService: CertificateService(),
+        username: widget.currentUsername,
+        pinnedCertSha256: _pinnedCertSha256,
+      );
+      final rstsProviderId = _selectedProviderData?['RstsProviderId'] as String? ??
+          _savedRstsProviderId;
+      final loginHint = _passwordLoginUsernameController.text.trim();
+
+      final authToken = await safeguardService.authenticateWithBrowser(
+        openBrowser: openLoginBrowser,
+        closeBrowser: closeLoginBrowser,
+        rstsProviderId: _selectedAuthProvider != null ? rstsProviderId : null,
+        loginHint: loginHint.isNotEmpty ? loginHint : null,
+      );
+
+      _currentAuthToken = authToken;
+      widget.safeguardService?.setPasswordAuthToken(authToken);
+      widget.onPasswordAuthToken?.call(authToken);
+      appLog('[SETUP] ✓ Browser login token kept in memory');
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('✓ Logged in to Safeguard in the browser'),
+          duration: Duration(seconds: 3),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = TlsTrust.isCertificateError(e)
+            ? 'Browser login failed: the server certificate is not trusted. '
+                'Use "Check server certificate" to review and trust it.'
+            : 'Browser login failed: $e';
         _isLoading = false;
       });
     }
@@ -1136,6 +1200,64 @@ class _SetupScreenState extends State<SetupScreen> {
                       onPressed: _isLoading ? null : _testConnection,
                       icon: _isLoading ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, valueColor: AlwaysStoppedAnimation<Color>(Colors.white))) : const Icon(Icons.link),
                       label: const Text('Login'),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        backgroundColor: Colors.blue,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          ExpansionTile(
+            title: Row(
+              children: [
+                if (_browserLogin)
+                  Icon(Icons.check_circle, color: Colors.green.shade700, size: 20)
+                else
+                  Icon(Icons.info_outline, color: Colors.grey.shade700, size: 20),
+                const SizedBox(width: 12),
+                const Text(
+                  'Browser Login',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(16.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Log in on the appliance\'s own login page in a browser. '
+                      'This works with every login method the appliance offers, '
+                      'including external identity providers and multi-factor '
+                      'authentication, and the app never sees your password. '
+                      'If a provider and username are set under Password Login, '
+                      'the login page starts with them.',
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Use browser login'),
+                      subtitle: const Text('Instead of asking for the password in the app'),
+                      value: _browserLogin,
+                      onChanged: _isLoading
+                          ? null
+                          : (value) => setState(() => _browserLogin = value),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      onPressed: _isLoading ? null : _testBrowserLogin,
+                      icon: const Icon(Icons.open_in_browser),
+                      label: const Text('Log in with browser'),
                       style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         backgroundColor: Colors.blue,

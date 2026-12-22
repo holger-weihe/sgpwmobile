@@ -11,6 +11,10 @@ class SafeguardConfig {
   /// e.g. the appliance's self-signed default). Null = OS trust store only.
   final String? pinnedCertSha256;
 
+  /// Log in to Safeguard in a browser (authorization code with PKCE)
+  /// instead of asking for the password in the app.
+  final bool browserLogin;
+
   SafeguardConfig({
     required this.serverAddress,
     required this.certificateKey,
@@ -19,6 +23,7 @@ class SafeguardConfig {
     this.authenticationRstsProviderId,
     this.authenticationUsername,
     this.pinnedCertSha256,
+    this.browserLogin = false,
   });
 
   factory SafeguardConfig.fromJson(Map<String, dynamic> json) {
@@ -30,6 +35,7 @@ class SafeguardConfig {
       authenticationRstsProviderId: json['authenticationRstsProviderId'] as String?,
       authenticationUsername: json['authenticationUsername'] as String?,
       pinnedCertSha256: json['pinnedCertSha256'] as String?,
+      browserLogin: json['browserLogin'] as bool? ?? false,
     );
   }
 
@@ -42,6 +48,7 @@ class SafeguardConfig {
       'authenticationRstsProviderId': authenticationRstsProviderId,
       'authenticationUsername': authenticationUsername,
       'pinnedCertSha256': pinnedCertSha256,
+      'browserLogin': browserLogin,
     };
   }
 
@@ -55,6 +62,7 @@ class SafeguardConfig {
     String? authenticationRstsProviderId,
     String? authenticationUsername,
     String? pinnedCertSha256,
+    bool? browserLogin,
     bool clearPin = false,
   }) {
     return SafeguardConfig(
@@ -67,6 +75,7 @@ class SafeguardConfig {
           authenticationRstsProviderId ?? this.authenticationRstsProviderId,
       authenticationUsername: authenticationUsername ?? this.authenticationUsername,
       pinnedCertSha256: clearPin ? null : (pinnedCertSha256 ?? this.pinnedCertSha256),
+      browserLogin: browserLogin ?? this.browserLogin,
     );
   }
 }

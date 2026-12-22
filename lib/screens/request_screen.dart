@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/api_request.dart';
 import '../services/configuration_manager.dart';
 import '../services/safeguard_service.dart';

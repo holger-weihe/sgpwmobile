@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Asks for the Safeguard password for one login. The password is returned
 /// to the caller and never stored.

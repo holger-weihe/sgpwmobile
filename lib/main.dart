@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'models/user.dart';
 import 'models/auth_token.dart';
 import 'services/configuration_manager.dart';

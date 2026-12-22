@@ -57,7 +57,7 @@ class DataEncryptionService {
   DataEncryptionService({
     FlutterSecureStorage? storage,
     BiometricKeyProtector? biometricKeyProtector,
-    int pbkdf2Iterations = defaultPbkdf2Iterations,
+    this._pbkdf2Iterations = defaultPbkdf2Iterations,
   })  : _storage = storage ??
             const FlutterSecureStorage(
               iOptions: IOSOptions(
@@ -65,8 +65,7 @@ class DataEncryptionService {
                 accessibility: KeychainAccessibility.first_unlock_this_device,
               ),
             ),
-        _biometric = biometricKeyProtector ?? PlatformBiometricKeyProtector(),
-        _pbkdf2Iterations = pbkdf2Iterations;
+        _biometric = biometricKeyProtector ?? PlatformBiometricKeyProtector();
 
   // ---------------------------------------------------------------------------
   // Unlocking and locking

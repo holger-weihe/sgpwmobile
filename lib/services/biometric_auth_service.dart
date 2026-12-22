@@ -18,10 +18,9 @@ class BiometricAuthService {
   static const platform = MethodChannel('com.example.sgpwmobile/biometric');
 
   BiometricAuthService({
-    required DatabaseService databaseService,
+    required this._databaseService,
     DataEncryptionService? encryptionService,
-  })  : _databaseService = databaseService,
-        _encryptionService = encryptionService ?? DataEncryptionService();
+  })  : _encryptionService = encryptionService ?? DataEncryptionService();
 
   /// Check if device supports biometric authentication
   Future<bool> canUseBiometric() async {

@@ -32,7 +32,7 @@ For browser login, the app briefly listens on a random port on the device's loop
 ## Getting Started
 
 ### Prerequisites
-- Flutter SDK 3.11.3 or newer
+- Flutter SDK 3.47.0 or newer (Dart 3.13 or newer)
 - Git
 - Android Studio / Xcode / Visual Studio for platform-specific tooling
 

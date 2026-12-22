@@ -21,12 +21,10 @@ class UserAuthService {
   static const int defaultHashIterations = 100000;
 
   UserAuthService({
-    required DatabaseService databaseService,
+    required this._databaseService,
     DataEncryptionService? encryptionService,
-    int hashIterations = defaultHashIterations,
-  })  : _databaseService = databaseService,
-        _encryptionService = encryptionService ?? DataEncryptionService(),
-        _hashIterations = hashIterations;
+    this._hashIterations = defaultHashIterations,
+  })  : _encryptionService = encryptionService ?? DataEncryptionService();
 
   /// Validates password against policy requirements
   /// Returns a validation result with any error message

@@ -4,7 +4,7 @@ A Flutter application for secure account and password management with One Identi
 
 ## Disclaimer
 
-This app is provided as-is with no support. This is a private project and has not releation to One Identity or is an official One Identity product, except that the app requires access to an instance of the Safeguard Privileged Passwords appliance. 
+This app is provided as-is with no support. This is a private project and has no relation to One Identity and is not an official One Identity product, except that the app requires access to an instance of the Safeguard Privileged Passwords appliance. 
 
 ## Overview
 

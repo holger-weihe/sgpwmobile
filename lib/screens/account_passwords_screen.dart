@@ -540,15 +540,16 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
                       color: _isOfflineMode ? Colors.orange : Colors.blue,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      _isOfflineMode ? 'Offline Mode' : 'Online Mode',
-                      style: const TextStyle(
+                    const Text(
+                      'Online',
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ],
                 ),
+                // On = online, off = offline with the cached passwords.
                 Switch(
                   value: !_isOfflineMode,
                   onChanged: _isLoading

@@ -24,7 +24,7 @@ extension _VaultAuth on _AccountPasswordsScreenState {
       // Setup. The user logs in on the appliance's own login page.
       if (config != null && config.browserLogin) {
         if (!await _confirmBrowserLogin()) {
-          throw Exception('Browser login cancelled');
+          throw LoginCancelledException();
         }
         appLog('[AUTH_FALLBACK] Step 2: Attempting browser login...');
         final token = await _safeguardService.authenticateWithBrowser(
@@ -44,7 +44,7 @@ extension _VaultAuth on _AccountPasswordsScreenState {
           config?.authenticationRstsProviderId != null) {
         final password = await _promptForSafeguardPassword(config!.authenticationUsername!);
         if (password == null) {
-          throw Exception('Password login cancelled');
+          throw LoginCancelledException();
         }
         try {
           appLog('[AUTH_FALLBACK] Step 2: Attempting password-based authentication...');
@@ -58,7 +58,9 @@ extension _VaultAuth on _AccountPasswordsScreenState {
           return token;
         } catch (passError) {
           appLog('[AUTH_FALLBACK] ⚠️ Password auth failed: $passError');
-          throw Exception('Both certificate and password auth failed. Certificate: $certError, Password: $passError');
+          // The user just typed the password, so report that failure; the
+          // certificate failure is already in the log.
+          throw SafeguardLoginException(loginErrorMessage(passError));
         }
       } else {
         appLog('[AUTH_FALLBACK] No password login configured');

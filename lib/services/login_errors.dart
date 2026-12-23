@@ -8,6 +8,13 @@ class SafeguardLoginException implements Exception {
   String toString() => message;
 }
 
+/// The user cancelled a login (closed the password or browser login dialog).
+/// Not an error to report: the app just stays where it was.
+class LoginCancelledException implements Exception {
+  @override
+  String toString() => 'Login cancelled';
+}
+
 /// Turns an rSTS token endpoint error response into a message for the user.
 ///
 /// [data] is the response body: a decoded JSON map, a JSON string, or null.

@@ -642,13 +642,20 @@ extension _VaultOffline on _AccountPasswordsScreenState {
         }
       } catch (e) {
         if (mounted) {
+          // Stay offline and show the cached accounts again (the online
+          // switch cleared them); report the reason in a short notice.
           _setState(() {
-            _errorMessage = 'Error switching to online: $e';
-            _isOfflineMode = true; // Revert to offline on error
+            _isOfflineMode = true;
             _isLoading = false;
           });
+          await _loadAccountDataOffline();
+          if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to switch to online: $e')),
+            SnackBar(
+              content: Text(e is LoginCancelledException
+                  ? 'Login cancelled. Staying in offline mode.'
+                  : 'Could not switch to online: ${loginErrorMessage(e)}'),
+            ),
           );
         }
       }

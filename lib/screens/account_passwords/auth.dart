@@ -140,13 +140,13 @@ extension _VaultAuth on _AccountPasswordsScreenState {
     // If authentication succeeded using either method
     if (token != null && mounted) {
       // Persist the API token in memory via the service
-      _safeguardService.setPasswordAuthToken(token);
-      appLog('[AUTO_AUTH] ✅ Password auth token persisted in SafeguardService');
+      _safeguardService.setSessionToken(token);
+      appLog('[AUTO_AUTH] ✅ Session token persisted in SafeguardService');
       
       // Notify parent (main.dart) about the token so it can preserve it
-      if (widget.onPasswordAuthToken != null) {
-        widget.onPasswordAuthToken!(token);
-        appLog('[AUTO_AUTH] ✅ Password auth token passed to parent via callback');
+      if (widget.onSessionToken != null) {
+        widget.onSessionToken!(token);
+        appLog('[AUTO_AUTH] ✅ Session token passed to parent via callback');
       }
       
       _setState(() {
@@ -236,10 +236,10 @@ extension _VaultAuth on _AccountPasswordsScreenState {
       // Try certificate auth first, then fall back to password auth if available
       final token = await _performAuthenticationWithFallback();
       // Persist token so it can be used for subsequent API calls
-      _safeguardService.setPasswordAuthToken(token);
+      _safeguardService.setSessionToken(token);
       // Notify parent about token
-      if (widget.onPasswordAuthToken != null) {
-        widget.onPasswordAuthToken!(token);
+      if (widget.onSessionToken != null) {
+        widget.onSessionToken!(token);
       }
       appLog('[AUTH] ✓ Authentication successful');
       return true;

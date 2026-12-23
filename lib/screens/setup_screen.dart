@@ -18,7 +18,7 @@ import '../widgets/safeguard_password_dialog.dart';
 class SetupScreen extends StatefulWidget {
   final ConfigurationManager configManager;
   final VoidCallback onConfigSaved;
-  final ValueChanged<AuthToken?>? onPasswordAuthToken; // Callback to pass token to parent
+  final ValueChanged<AuthToken?>? onSessionToken; // Callback to pass token to parent
   final String? currentUsername;
   final User? currentUser;
   final ValueChanged<int>? onNavigateToScreen;
@@ -30,7 +30,7 @@ class SetupScreen extends StatefulWidget {
     super.key,
     required this.configManager,
     required this.onConfigSaved,
-    this.onPasswordAuthToken,
+    this.onSessionToken,
     this.currentUsername,
     this.currentUser,
     this.onNavigateToScreen,
@@ -185,7 +185,7 @@ class _SetupScreenState extends State<SetupScreen> {
     }
   }
 
-  /// Get the current authentication token from password authentication
+  /// The token from the last test login or browser login in Setup
   AuthToken? getCurrentAuthToken() => _currentAuthToken;
 
   /// Pick the client certificate: a PFX/PKCS#12 file (certificate and key in
@@ -381,13 +381,13 @@ class _SetupScreenState extends State<SetupScreen> {
           _savedRstsProviderId = null;
           _passwordLoginTestFailed = false;
           _browserLogin = false;
-          // Clear the password auth token from SafeguardService too
+          // Clear the session token from SafeguardService too
           if (widget.safeguardService != null) {
-            widget.safeguardService!.setPasswordAuthToken(null);
+            widget.safeguardService!.setSessionToken(null);
           }
           // Also clear from parent via callback
-          if (widget.onPasswordAuthToken != null) {
-            widget.onPasswordAuthToken!(null);
+          if (widget.onSessionToken != null) {
+            widget.onSessionToken!(null);
           }
           _errorMessage = null;
           _isLoading = false;
@@ -621,13 +621,13 @@ class _SetupScreenState extends State<SetupScreen> {
       
       // Pass the token to the main SafeguardService so it can be used by RequestScreen
       if (widget.safeguardService != null) {
-        widget.safeguardService!.setPasswordAuthToken(authToken);
+        widget.safeguardService!.setSessionToken(authToken);
         appLog('[SETUP] ✓ Password auth token passed to SafeguardService for API requests');
       }
       
       // Also pass token back to parent (main.dart) via callback so it can be preserved after service recreation
-      if (widget.onPasswordAuthToken != null) {
-        widget.onPasswordAuthToken!(authToken);
+      if (widget.onSessionToken != null) {
+        widget.onSessionToken!(authToken);
         appLog('[SETUP] ✓ Password auth token passed to parent via callback');
       }
 
@@ -690,8 +690,8 @@ class _SetupScreenState extends State<SetupScreen> {
       );
 
       _currentAuthToken = authToken;
-      widget.safeguardService?.setPasswordAuthToken(authToken);
-      widget.onPasswordAuthToken?.call(authToken);
+      widget.safeguardService?.setSessionToken(authToken);
+      widget.onSessionToken?.call(authToken);
       appLog('[SETUP] ✓ Browser login token kept in memory');
 
       if (!mounted) return;

@@ -29,7 +29,7 @@ class SafeguardService {
   static const platform = MethodChannel('com.example.sgpwmobile/tls');
   
   AuthToken? _currentToken;
-  AuthToken? _passwordAuthToken;
+  AuthToken? _sessionToken;
   String? _certPath;
   String? _keyPath;
 
@@ -294,14 +294,14 @@ class SafeguardService {
     }
   }
 
-  /// Sets the API token used for later API requests. Despite the name, it is
-  /// called after every kind of login: certificate, password or browser.
-  void setPasswordAuthToken(AuthToken? token) {
-    _passwordAuthToken = token;
+  /// Sets the session token used for later API requests. It is set
+  /// after every kind of login: certificate, password or browser.
+  void setSessionToken(AuthToken? token) {
+    _sessionToken = token;
     if (token != null) {
-      appLog('[AUTH] API token set (expires: ${token.expiresAt})');
+      appLog('[AUTH] Session token set (expires: ${token.expiresAt})');
     } else {
-      appLog('[AUTH] API token cleared');
+      appLog('[AUTH] Session token cleared');
     }
   }
 
@@ -541,10 +541,10 @@ class SafeguardService {
   }
 
   /// Execute an API request to Safeguard
-  /// Prefers password authentication token if available, falls back to certificate authentication
+  /// Prefers the session token (set after any login) and falls back to the certificate token
   Future<ApiResponse> executeApiRequest(ApiRequest request) async {
-    // Determine which token to use: prefer password auth token if available
-    final token = _passwordAuthToken ?? _currentToken;
+    // Determine which token to use: prefer the session token if available
+    final token = _sessionToken ?? _currentToken;
     
     if (token == null) {
       throw Exception('Not authenticated. Please authenticate first with password or certificate authentication.');
@@ -571,16 +571,16 @@ class SafeguardService {
         body = request.body is String ? request.body : jsonEncode(request.body);
       }
 
-      // Use Dio for password auth (accepts self-signed), native HTTPS for certificate auth
+      // Use Dio for a session token, native HTTPS for the certificate token
       appLog('[API] Executing ${request.method.value.toUpperCase()} request to $url');
-      final authType = _passwordAuthToken != null ? 'password auth' : 'certificate auth';
+      final authType = _sessionToken != null ? 'session' : 'certificate';
       appLog('[API] Using $authType token');
       
-      final isPasswordAuth = _passwordAuthToken != null;
+      final usesSessionToken = _sessionToken != null;
       
-      if (isPasswordAuth) {
-        // For password auth, use Dio with self-signed cert acceptance
-        appLog('[API] Using Dio HTTP client for password auth token');
+      if (usesSessionToken) {
+        // For a session token, use Dio with verified TLS (system trust or pinned certificate)
+        appLog('[API] Using Dio HTTP client for session token');
         
         // Verified TLS: system trust store, or the user-pinned appliance certificate
         final dio = TlsTrust.createDio(pinnedSha256: pinnedCertSha256);
@@ -647,8 +647,8 @@ class SafeguardService {
   /// Fetch folders from Safeguard API
   /// Returns map of folder ID to folder data
   Future<Map<String, dynamic>> getFolders(String endpoint) async {
-    // Check both password auth token and certificate auth token
-    final token = _passwordAuthToken ?? _currentToken;
+    // Check both the session token and the certificate token
+    final token = _sessionToken ?? _currentToken;
     
     if (token == null) {
       throw Exception('Not authenticated. Please authenticate first.');
@@ -703,8 +703,8 @@ class SafeguardService {
   /// Fetch accounts/enterprise accounts data from Safeguard API
   /// Returns AccountsDataResponse with accounts list and endpoint information
   Future<AccountsDataResponse> getAccountsData() async {
-    // Check both password auth token and certificate auth token
-    final token = _passwordAuthToken ?? _currentToken;
+    // Check both the session token and the certificate token
+    final token = _sessionToken ?? _currentToken;
     
     if (token == null) {
       throw Exception('Not authenticated. Please authenticate first.');
@@ -715,8 +715,8 @@ class SafeguardService {
     }
 
     try {
-      final isPasswordAuth = _passwordAuthToken != null;
-      final authType = isPasswordAuth ? 'PASSWORD' : 'CERTIFICATE';
+      final usesSessionToken = _sessionToken != null;
+      final authType = usesSessionToken ? 'SESSION' : 'CERTIFICATE';
       appLog('[ACCOUNTS] 📤 Using $authType auth token');
       appLog('[ACCOUNTS] Fetching account data from /service/core/v4/Me');
       
@@ -807,8 +807,8 @@ class SafeguardService {
   /// endpoint: '/service/core/v4/Me/Accounts' or '/service/core/v4/Me/EnterpriseAccounts'
   /// accountId: The ID of the account
   Future<Map<String, dynamic>?> getAccountPassword(String endpoint, String accountId) async {
-    // Check both password auth token and certificate auth token
-    final token = _passwordAuthToken ?? _currentToken;
+    // Check both the session token and the certificate token
+    final token = _sessionToken ?? _currentToken;
     
     if (token == null) {
       throw Exception('Not authenticated. Please authenticate first.');
@@ -873,14 +873,14 @@ class SafeguardService {
   /// Get current authentication token
   AuthToken? get currentToken => _currentToken;
 
-  /// Get password authentication token (for preservation across service recreation)
-  AuthToken? get passwordAuthToken => _passwordAuthToken;
+  /// The session token, kept so it survives when the service is recreated
+  AuthToken? get sessionToken => _sessionToken;
 
-  /// Check if authenticated (either password or certificate-based)
+  /// Check if authenticated (session token or certificate token)
   bool get isAuthenticated {
-    final hasPasswordAuth = _passwordAuthToken != null && !_passwordAuthToken!.isExpired;
+    final hasSessionToken = _sessionToken != null && !_sessionToken!.isExpired;
     final hasCertAuth = _currentToken != null && !_currentToken!.isExpired;
-    return hasPasswordAuth || hasCertAuth;
+    return hasSessionToken || hasCertAuth;
   }
 
   /// Store account tree structure in database for a user
@@ -1195,9 +1195,9 @@ class SafeguardService {
 
   /// Clear authentication
   void logout() {
-    appLog('[AUTH] 🔑 LOGOUT STARTING: hasCertToken=${_currentToken != null}, hasPasswordToken=${_passwordAuthToken != null}');
+    appLog('[AUTH] 🔑 LOGOUT STARTING: hasCertToken=${_currentToken != null}, hasSessionToken=${_sessionToken != null}');
     _currentToken = null;
-    _passwordAuthToken = null;
+    _sessionToken = null;
     appLog('[AUTH] 🔑 LOGOUT COMPLETE');
   }
 

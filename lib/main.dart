@@ -53,7 +53,7 @@ class _AppNavigatorState extends State<AppNavigator> {
   // App services
   late SafeguardService _safeguardService;
   late AvatarService _avatarService;
-  AuthToken? _currentPasswordAuthToken; // Store password token across service recreation
+  AuthToken? _currentSessionToken; // Session token, kept across service recreation
 
   // State
   User? _currentUser;
@@ -136,10 +136,10 @@ class _AppNavigatorState extends State<AppNavigator> {
         username: _currentUser!.username,
       );
       
-      // Restore password auth token if it was set
-      if (_currentPasswordAuthToken != null && !_currentPasswordAuthToken!.isExpired) {
-        _safeguardService.setPasswordAuthToken(_currentPasswordAuthToken);
-        appLog('[MAIN] Password auth token restored to new SafeguardService instance');
+      // Restore the session token if it was set
+      if (_currentSessionToken != null && !_currentSessionToken!.isExpired) {
+        _safeguardService.setSessionToken(_currentSessionToken);
+        appLog('[MAIN] Session token restored to new SafeguardService instance');
       }
       
       // Re-encrypt any cached passwords still using the old username-derived key
@@ -165,13 +165,13 @@ class _AppNavigatorState extends State<AppNavigator> {
     }
   }
 
-  void _onPasswordAuthToken(AuthToken? token) {
+  void _onSessionToken(AuthToken? token) {
     setState(() {
-      _currentPasswordAuthToken = token;
+      _currentSessionToken = token;
       if (token != null) {
-        appLog('[MAIN] Password auth token received from SetupScreen (expires: ${token.expiresAt})');
+        appLog('[MAIN] Session token received (expires: ${token.expiresAt})');
       } else {
-        appLog('[MAIN] Password auth token cleared');
+        appLog('[MAIN] Session token cleared');
       }
     });
   }
@@ -193,10 +193,10 @@ class _AppNavigatorState extends State<AppNavigator> {
     _safeguardService.logout();
     appLog('[MAIN] Authentication tokens cleared for user: ${_currentUser?.username}');
   
-    // CRITICAL: Clear stored password auth token so it's not restored for next user
+    // CRITICAL: Clear the stored session token so it's not restored for next user
     // Without this, next user gets old user's token
-    _currentPasswordAuthToken = null;
-    appLog('[MAIN] 🔑 Cleared stored password auth token to prevent token reuse');
+    _currentSessionToken = null;
+    appLog('[MAIN] 🔑 Cleared stored session token to prevent token reuse');
 
     setState(() {
       _currentUser = null;
@@ -255,7 +255,7 @@ class _AppNavigatorState extends State<AppNavigator> {
           // Config saved, reload services
           await _setupUserServices();
         },
-        onPasswordAuthToken: _onPasswordAuthToken,
+        onSessionToken: _onSessionToken,
         currentUsername: _currentUser?.username,
         onNavigateToScreen: (index) {
           setState(() {
@@ -404,7 +404,7 @@ class _AppNavigatorState extends State<AppNavigator> {
               // Config saved, reload services
               await _setupUserServices();
             },
-            onPasswordAuthToken: _onPasswordAuthToken,
+            onSessionToken: _onSessionToken,
             currentUsername: _currentUser?.username,
             safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
               serverAddress: _configManager.config?.serverAddress ?? '',
@@ -440,7 +440,7 @@ class _AppNavigatorState extends State<AppNavigator> {
               });
             },
             onLogout: _handleLogout,
-            onPasswordAuthToken: _onPasswordAuthToken,
+            onSessionToken: _onSessionToken,
             onConfigSaved: () async {
               // Saved from the vault's setup overlay: rebuild services from
               // the new configuration and hand the new instance back.

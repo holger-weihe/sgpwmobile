@@ -38,7 +38,7 @@ class AccountPasswordsScreen extends StatefulWidget {
   final String? currentUsername;
   final ValueChanged<int>? onNavigateToScreen;
   final VoidCallback? onLogout;
-  final Function(AuthToken?)? onPasswordAuthToken;
+  final Function(AuthToken?)? onSessionToken;
 
   /// Called after the configuration was saved from this screen's setup
   /// overlay. The parent rebuilds its services from the new configuration
@@ -53,7 +53,7 @@ class AccountPasswordsScreen extends StatefulWidget {
     this.currentUsername,
     this.onNavigateToScreen,
     this.onLogout,
-    this.onPasswordAuthToken,
+    this.onSessionToken,
     this.onConfigSaved,
   });
 

@@ -553,10 +553,10 @@ extension _VaultOffline on _AccountPasswordsScreenState {
           
           try {
             final token = await _performAuthenticationWithFallback();
-            _safeguardService.setPasswordAuthToken(token);
+            _safeguardService.setSessionToken(token);
             // Notify parent about token
-            if (widget.onPasswordAuthToken != null) {
-              widget.onPasswordAuthToken!(token);
+            if (widget.onSessionToken != null) {
+              widget.onSessionToken!(token);
             }
             appLog('[MODE_SWITCH] ✓ Re-authenticated successfully');
             

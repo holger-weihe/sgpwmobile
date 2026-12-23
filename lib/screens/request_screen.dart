@@ -1,5 +1,6 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import '../models/api_request.dart';
 import '../services/configuration_manager.dart';
 import '../services/safeguard_service.dart';
@@ -27,18 +28,21 @@ class _RequestScreenState extends State<RequestScreen> {
   int? _responseStatusCode;
   String? _errorMessage;
   bool _showFormattedJson = false;
+  // Drives the always-visible scrollbar of the response body
+  final _bodyScrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
-    // Set a default friendly endpoint
-    _endpointController.text = '/service/core/v4/Users';
+    // Default to an endpoint every user may read (Users needs admin rights)
+    _endpointController.text = '/service/core/v4/Me';
   }
 
   @override
   void dispose() {
     _endpointController.dispose();
     _bodyController.dispose();
+    _bodyScrollController.dispose();
     super.dispose();
   }
 
@@ -89,6 +93,7 @@ class _RequestScreenState extends State<RequestScreen> {
       );
 
       final response = await widget.safeguardService.executeApiRequest(request);
+      if (!mounted) return;
 
       setState(() {
         _responseStatusCode = response.statusCode;
@@ -103,6 +108,7 @@ class _RequestScreenState extends State<RequestScreen> {
         _isExecuting = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = 'Error: $e';
         _isExecuting = false;
@@ -120,8 +126,9 @@ class _RequestScreenState extends State<RequestScreen> {
     }
   }
 
-  void _copyToClipboard(String text) {
-    // For a production app, use the clipboard package
+  Future<void> _copyToClipboard(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Response copied to clipboard')),
     );
@@ -399,17 +406,30 @@ class _RequestScreenState extends State<RequestScreen> {
                                   constraints: const BoxConstraints(
                                     maxHeight: 400,
                                   ),
-                                  child: SingleChildScrollView(
-                                    scrollDirection: Axis.vertical,
+                                  // Long lines wrap instead of running past the edge.
+                                  // The scrollbar stays visible so a longer body
+                                  // shows that it can be scrolled.
+                                  child: Scrollbar(
+                                    controller: _bodyScrollController,
+                                    thumbVisibility: true,
+                                    trackVisibility: true,
                                     child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Text(
-                                        _showFormattedJson
-                                            ? _formatJson(_responseBody!)
-                                            : _responseBody!,
-                                        style: const TextStyle(
-                                          fontFamily: 'Courier',
-                                          fontSize: 11,
+                                      controller: _bodyScrollController,
+                                      child: Padding(
+                                        // Keep the text clear of the scrollbar
+                                        padding: const EdgeInsets.only(right: 14),
+                                        child: SizedBox(
+                                          width: double.infinity,
+                                          child: SelectableText(
+                                            _showFormattedJson
+                                                ? _formatJson(_responseBody!)
+                                                : _responseBody!,
+                                            style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 11,
+                                              color: Colors.black,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),

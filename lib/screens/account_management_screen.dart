@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/user.dart';
 import '../services/user_auth_service.dart';
@@ -8,7 +8,9 @@ import '../services/certificate_service.dart';
 import '../services/configuration_manager.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/avatar_service.dart';
+import '../services/data_encryption_service.dart';
 import 'change_password_screen.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class AccountManagementScreen extends StatefulWidget {
   final String currentUsername;
@@ -38,11 +40,12 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   List<User> _users = [];
   User? _currentUser;
   bool _isLoading = true;
-  String? _deleteConfirmUsername;
   bool _isDeleting = false;
   bool _isTogglingBiometric = false;
   String? _errorMessage;
   String? _avatarBase64;
+  /// Avatars of the other registered users, by username, for the list.
+  Map<String, String> _userAvatars = {};
 
   @override
   void initState() {
@@ -63,48 +66,51 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
 
   Future<void> _loadUsers() async {
     try {
-      // In per-user database architecture, only load current user's profile
-      final currentUser = await _userAuthService.getUser(widget.currentUsername);
-      
+      var currentUser = await _userAuthService.getUser(widget.currentUsername);
       if (currentUser == null) {
         // User not found in database, create a new user profile
-        final newUser = User(
+        currentUser = User(
           username: widget.currentUsername,
           passwordHash: '',
           biometricEnabled: false,
           createdAt: DateTime.now(),
         );
-        setState(() {
-          _users = [newUser];
-          _currentUser = newUser;
-          _isLoading = false;
-        });
-        print('[ACCOUNT_MGMT] Created new user profile for ${widget.currentUsername}');
-      } else {
-        setState(() {
-          _users = [currentUser];
-          _currentUser = currentUser;
-          _isLoading = false;
-        });
-        print('[ACCOUNT_MGMT] Loaded user profile for ${widget.currentUsername}');
+        appLog('[ACCOUNT_MGMT] Created new user profile for ${widget.currentUsername}');
       }
+
+      // All local users, so the list offers "Switch User" for the others.
+      // If listing fails, still show the current user.
+      var users = <User>[];
+      try {
+        users = await _userAuthService.getAllUsers();
+      } catch (e) {
+        appLog('[ACCOUNT_MGMT] Could not list local users: $e');
+      }
+      users.removeWhere((u) => u.username == currentUser!.username);
+      users.insert(0, currentUser);
+
+      // Avatars of the other users; the current user's is _avatarBase64.
+      final avatars = <String, String>{};
+      for (final u in users) {
+        if (u.username == currentUser.username) continue;
+        final avatar = await _avatarService.getAvatar(u.username);
+        if (avatar != null && avatar.isNotEmpty) avatars[u.username] = avatar;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _users = users;
+        _userAvatars = avatars;
+        _currentUser = currentUser;
+        _isLoading = false;
+      });
+      appLog('[ACCOUNT_MGMT] Loaded ${users.length} local user(s)');
     } catch (e) {
       setState(() {
         _errorMessage = 'Failed to load user: ${e.toString()}';
         _isLoading = false;
       });
-      print('[ACCOUNT_MGMT] Error loading user: $e');
-    }
-  }
-
-  Future<void> _CheckBiometricAvailability() async {
-    try {
-      final isAvailable = await _biometricAuthService.canUseBiometric();
-      if (mounted) {
-        print('Biometric available: $isAvailable');
-      }
-    } catch (e) {
-      print('Error checking biometric: $e');
+      appLog('[ACCOUNT_MGMT] Error loading user: $e');
     }
   }
 
@@ -138,20 +144,26 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
             );
           }
         } else {
-          // Even if verification failed, we can still enable biometric support
+          // Cancelled or not possible: fingerprint login stays off
           setState(() {
             _errorMessage = result.message;
             _isTogglingBiometric = false;
           });
         }
       } else {
-        // Disable biometric
-        final updatedUser = _currentUser!.copyWith(
-          biometricEnabled: false,
+        // Disable biometric and delete the fingerprint-bound copy of the data key
+        final result = await _biometricAuthService.disableBiometric(
+          username: _currentUser!.username,
         );
-        await _databaseService.updateUser(updatedUser);
+        if (!result.success) {
+          setState(() {
+            _errorMessage = result.message;
+            _isTogglingBiometric = false;
+          });
+          return;
+        }
         setState(() {
-          _currentUser = updatedUser;
+          _currentUser = _currentUser!.copyWith(biometricEnabled: false);
           _isTogglingBiometric = false;
         });
         if (mounted) {
@@ -171,6 +183,29 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
     }
   }
 
+  /// Small round avatar for a row of the Registered Users list, or the
+  /// person icon when the user has none.
+  Widget _buildUserAvatar(String? avatarBase64, bool isCurrentUser) {
+    if (avatarBase64 != null && avatarBase64.isNotEmpty) {
+      try {
+        return CircleAvatar(
+          radius: 20,
+          backgroundImage: MemoryImage(base64Decode(avatarBase64)),
+        );
+      } on FormatException {
+        // Fall through to the icon if the stored avatar is corrupt.
+      }
+    }
+    // Same width as the avatar, so the names line up in every row.
+    return SizedBox(
+      width: 40,
+      child: Icon(
+        Icons.person,
+        color: isCurrentUser ? Colors.blue : null,
+      ),
+    );
+  }
+
   Future<void> _loadAvatar() async {
     if (widget.currentUsername.isEmpty) return;
     final avatar = await _avatarService.getAvatar(widget.currentUsername);
@@ -184,21 +219,28 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   Future<void> _pickAvatar() async {
     try {
       final ImagePicker picker = ImagePicker();
-      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+      final XFile? image = await picker.pickImage(
+        source: ImageSource.gallery,
+        // Scale down and recompress: the largest avatar is 100 dp wide, so
+        // this is enough for any screen density and keeps storage small.
+        maxWidth: AvatarService.maxDimension,
+        maxHeight: AvatarService.maxDimension,
+        imageQuality: AvatarService.jpegQuality,
+      );
 
       if (image != null) {
         await _avatarService.saveAvatar(widget.currentUsername, image.path);
-        if (mounted) {
-          final avatar = await _avatarService.getAvatar(widget.currentUsername);
-          setState(() {
-            _avatarBase64 = avatar;
-          });
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Avatar updated successfully')),
-          );
-        }
+        final avatar = await _avatarService.getAvatar(widget.currentUsername);
+        if (!mounted) return;
+        setState(() {
+          _avatarBase64 = avatar;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Avatar updated successfully')),
+        );
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to update avatar: $e')),
       );
@@ -206,6 +248,29 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   }
 
   Future<void> _deleteAvatar() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Avatar'),
+        content: const Text('Remove your avatar picture?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     try {
       await _avatarService.deleteAvatar(widget.currentUsername);
       if (mounted) {
@@ -217,6 +282,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         );
       }
     } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to delete avatar: $e')),
       );
@@ -240,6 +306,8 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         // Delete all user-specific data
         await _certificateService.deleteCertificates(username: username);
         await _configManager.deleteConfig(username: username);
+        await _avatarService.deleteAvatar(username);
+        await DataEncryptionService().deleteKey(username);
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -253,10 +321,6 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
           if (username == widget.currentUsername) {
             widget.onLogout();
           }
-
-          setState(() {
-            _deleteConfirmUsername = null;
-          });
         }
       } else {
         setState(() {
@@ -332,6 +396,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                   },
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
             ),
             child: _isDeleting
                 ? const SizedBox(
@@ -470,6 +535,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                           label: const Text('Delete'),
                                           style: ElevatedButton.styleFrom(
                                             backgroundColor: Colors.red,
+                                            foregroundColor: Colors.white,
                                           ),
                                         ),
                                     ],
@@ -562,11 +628,11 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                     ? Colors.blue[50]
                                     : null,
                                 child: ListTile(
-                                  leading: Icon(
-                                    Icons.person,
-                                    color: isCurrentUser
-                                        ? Colors.blue
-                                        : null,
+                                  leading: _buildUserAvatar(
+                                    isCurrentUser
+                                        ? _avatarBase64
+                                        : _userAvatars[user.username],
+                                    isCurrentUser,
                                   ),
                                   title: Text(
                                     user.username,
@@ -598,6 +664,10 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                       if (value ==
                                           'switch' &&
                                           !isCurrentUser) {
+                                        // Leave Account settings: the main
+                                        // screen shows the login screen.
+                                        Navigator.of(context).popUntil(
+                                            (route) => route.isFirst);
                                         widget.onUserSwitched
                                             ?.call(user);
                                       } else if (value ==

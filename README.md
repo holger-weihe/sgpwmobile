@@ -4,7 +4,7 @@ A Flutter application for secure account and password management with One Identi
 
 ## Disclaimer
 
-This app is provided as-is with no support. This is a private project and has not releation to One Identity or is an official One Identity product, except that the app requires access to an instance of the Safeguard Privileged Passwords appliance. 
+This app is provided as-is with no support. This is a private project and has no relation to One Identity and is not an official One Identity product, except that the app requires access to an instance of the Safeguard Privileged Passwords appliance. 
 
 ## Overview
 
@@ -15,13 +15,24 @@ Key features:
 - Password vault and account management screens
 - Local encrypted storage using `flutter_secure_storage` and `sqflite`
 - Biometric login support via `local_auth`
-- WebView integration and certificate handling
+- Client certificate login and server certificate pinning
+- Browser login to Safeguard (OAuth 2.0 authorization code with PKCE)
 - Support for Android, iOS, macOS, Windows, and Linux
+
+## Logging in to Safeguard
+
+In Safeguard Setup, enter the appliance address and choose one or more login methods. The app tries certificate login first. If that fails, it uses browser login when it is turned on, and otherwise asks for the password:
+
+- **Certificate Login**: a client certificate and private key, used over mutual TLS.
+- **Password Login**: an authentication provider and username. The app asks for the password at each login and never stores it.
+- **Browser Login**: turn on "Use browser login" to log in on the appliance's own login page in a browser tab, using the OAuth 2.0 authorization code flow with PKCE. This works with every login method the appliance offers, including external identity providers and multi-factor authentication, and the app never sees the password. When it is on, it replaces the password prompt. Use "Log in with browser" to try it.
+
+For browser login, the app briefly listens on a random port on the device's loopback address (`localhost`), where the appliance sends the login result. If the appliance uses a self-signed certificate, the browser shows its own certificate warning: trusting the certificate in the app does not apply to the browser. On Android, close the browser tab after the "Login complete" page; on iOS it closes by itself.
 
 ## Getting Started
 
 ### Prerequisites
-- Flutter SDK 3.11.3 or newer
+- Flutter SDK 3.47.0 or newer (Dart 3.13 or newer)
 - Git
 - Android Studio / Xcode / Visual Studio for platform-specific tooling
 
@@ -96,12 +107,12 @@ Main dependencies used by the app:
 - `flutter_secure_storage`
 - `sqflite`
 - `local_auth`
-- `webview_flutter`
 - `dio`
 - `http`
 - `encrypt`
 - `pointycastle`
 - `file_picker`
+- `url_launcher`
 - `intl`
 
 - requires access to an instance of the "One Identity Safeguard Privileged Password" appliance

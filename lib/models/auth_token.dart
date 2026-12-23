@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class AuthToken {
   final String userToken;
@@ -47,7 +48,7 @@ class AuthToken {
         return DateTime.fromMillisecondsSinceEpoch(exp * 1000);
       }
     } catch (e) {
-      print('[AUTH] Error extracting expiry from JWT: $e');
+      appLog('[AUTH] Error extracting expiry from JWT: $e');
     }
     return null;
   }

@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'models/user.dart';
 import 'models/auth_token.dart';
 import 'services/configuration_manager.dart';
@@ -11,6 +11,7 @@ import 'services/avatar_service.dart';
 import 'screens/authentication_screen.dart';
 import 'screens/account_management_screen.dart';
 import 'screens/setup_screen.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 import 'screens/account_passwords_screen.dart';
 import 'screens/request_screen.dart';
@@ -52,10 +53,12 @@ class _AppNavigatorState extends State<AppNavigator> {
   // App services
   late SafeguardService _safeguardService;
   late AvatarService _avatarService;
-  AuthToken? _currentPasswordAuthToken; // Store password token across service recreation
+  AuthToken? _currentSessionToken; // Session token, kept across service recreation
 
   // State
   User? _currentUser;
+  /// Username to pre-fill on the login screen after "Switch User".
+  String? _loginUsername;
   bool _isInitialized = false;
   bool _safeguardServiceReady = false; // Track if SafeguardService is initialized
   int _currentScreenIndex = 1; // Start at Password Vault (AccountPasswordsScreen)
@@ -126,18 +129,22 @@ class _AppNavigatorState extends State<AppNavigator> {
     if (config != null) {
       _safeguardService = SafeguardService(
         serverAddress: config.serverAddress,
+        pinnedCertSha256: config.pinnedCertSha256,
         certificateService: _certificateService,
         databaseService: _databaseService,
         dataEncryptionService: _dataEncryptionService,
         username: _currentUser!.username,
       );
       
-      // Restore password auth token if it was set
-      if (_currentPasswordAuthToken != null && !_currentPasswordAuthToken!.isExpired) {
-        _safeguardService.setPasswordAuthToken(_currentPasswordAuthToken);
-        print('[MAIN] Password auth token restored to new SafeguardService instance');
+      // Restore the session token if it was set
+      if (_currentSessionToken != null && !_currentSessionToken!.isExpired) {
+        _safeguardService.setSessionToken(_currentSessionToken);
+        appLog('[MAIN] Session token restored to new SafeguardService instance');
       }
       
+      // Re-encrypt any cached passwords still using the old username-derived key
+      await _safeguardService.migrateLegacyCachedPasswords();
+
       // Mark SafeguardService as ready BEFORE rebuild
       _safeguardServiceReady = true;
     }
@@ -158,32 +165,38 @@ class _AppNavigatorState extends State<AppNavigator> {
     }
   }
 
-  void _onPasswordAuthToken(AuthToken? token) {
+  void _onSessionToken(AuthToken? token) {
     setState(() {
-      _currentPasswordAuthToken = token;
+      _currentSessionToken = token;
       if (token != null) {
-        print('[MAIN] Password auth token received from SetupScreen (expires: ${token.expiresAt})');
+        appLog('[MAIN] Session token received (expires: ${token.expiresAt})');
       } else {
-        print('[MAIN] Password auth token cleared');
+        appLog('[MAIN] Session token cleared');
       }
     });
   }
 
   void _handleLogout() {
+    // Forget the user's data key: cached passwords stay encrypted until
+    // the next login.
+    if (_currentUser != null) {
+      DataEncryptionService.lock(_currentUser!.username);
+    }
+
     // Close database for current user before clearing state
     if (_currentUser != null) {
       _databaseService.closeDatabase(_currentUser!.username);
-      print('[MAIN] Database connection closed for user: ${_currentUser!.username}');
+      appLog('[MAIN] Database connection closed for user: ${_currentUser!.username}');
     }
 
     // Clear authentication tokens to prevent cross-contamination with next user
     _safeguardService.logout();
-    print('[MAIN] Authentication tokens cleared for user: ${_currentUser?.username}');
+    appLog('[MAIN] Authentication tokens cleared for user: ${_currentUser?.username}');
   
-    // CRITICAL: Clear stored password auth token so it's not restored for next user
+    // CRITICAL: Clear the stored session token so it's not restored for next user
     // Without this, next user gets old user's token
-    _currentPasswordAuthToken = null;
-    print('[MAIN] 🔑 Cleared stored password auth token to prevent token reuse');
+    _currentSessionToken = null;
+    appLog('[MAIN] 🔑 Cleared stored session token to prevent token reuse');
 
     setState(() {
       _currentUser = null;
@@ -192,9 +205,13 @@ class _AppNavigatorState extends State<AppNavigator> {
     _configManager.clearCurrentConfig();
   }
 
+  /// Switching to another local user requires that user to log in (password
+  /// or fingerprint), which also unlocks their data key.
   Future<void> _handleUserSwitch(User newUser) async {
     _handleLogout();
-    await _onLoginSuccess(newUser);
+    setState(() {
+      _loginUsername = newUser.username;
+    });
   }
 
   @override
@@ -221,6 +238,8 @@ class _AppNavigatorState extends State<AppNavigator> {
     // If not logged in, show authentication screen
     if (_currentUser == null) {
       return AuthenticationScreen(
+        key: ValueKey(_loginUsername),
+        initialUsername: _loginUsername,
         onLoginSuccess: () {
           // Callback when login is successful (no-op, state already updated in _onLoginSuccess)
         },
@@ -236,7 +255,7 @@ class _AppNavigatorState extends State<AppNavigator> {
           // Config saved, reload services
           await _setupUserServices();
         },
-        onPasswordAuthToken: _onPasswordAuthToken,
+        onSessionToken: _onSessionToken,
         currentUsername: _currentUser?.username,
         onNavigateToScreen: (index) {
           setState(() {
@@ -385,10 +404,11 @@ class _AppNavigatorState extends State<AppNavigator> {
               // Config saved, reload services
               await _setupUserServices();
             },
-            onPasswordAuthToken: _onPasswordAuthToken,
+            onSessionToken: _onSessionToken,
             currentUsername: _currentUser?.username,
             safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
               serverAddress: _configManager.config?.serverAddress ?? '',
+              pinnedCertSha256: _configManager.config?.pinnedCertSha256,
               certificateService: _certificateService,
               databaseService: _databaseService,
               dataEncryptionService: _dataEncryptionService,
@@ -407,6 +427,7 @@ class _AppNavigatorState extends State<AppNavigator> {
             configManager: _configManager,
             safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
               serverAddress: _configManager.config?.serverAddress ?? '',
+              pinnedCertSha256: _configManager.config?.pinnedCertSha256,
               certificateService: _certificateService,
               databaseService: _databaseService,
               dataEncryptionService: _dataEncryptionService,
@@ -419,12 +440,19 @@ class _AppNavigatorState extends State<AppNavigator> {
               });
             },
             onLogout: _handleLogout,
-            onPasswordAuthToken: _onPasswordAuthToken,
+            onSessionToken: _onSessionToken,
+            onConfigSaved: () async {
+              // Saved from the vault's setup overlay: rebuild services from
+              // the new configuration and hand the new instance back.
+              await _setupUserServices();
+              return _safeguardServiceReady ? _safeguardService : null;
+            },
           ),
           RequestScreen(
             configManager: _configManager,
             safeguardService: _safeguardServiceReady ? _safeguardService : SafeguardService(
               serverAddress: _configManager.config?.serverAddress ?? '',
+              pinnedCertSha256: _configManager.config?.pinnedCertSha256,
               certificateService: _certificateService,
               databaseService: _databaseService,
               dataEncryptionService: _dataEncryptionService,

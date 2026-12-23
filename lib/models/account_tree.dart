@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class AccountTree {
   final int id;
@@ -49,7 +50,7 @@ class AccountTree {
       try {
         accountData = jsonDecode(accountDataJson) as Map<String, dynamic>;
       } catch (e) {
-        print('Error decoding account_data: $e');
+        appLog('Error decoding account_data: $e');
       }
     }
 

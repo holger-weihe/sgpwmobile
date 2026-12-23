@@ -6,6 +6,8 @@
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID lets you log in and unlock your cached passwords.</string>
 	<key>CFBundleDisplayName</key>
 	<string>Sgpwmobile</string>
 	<key>CFBundleExecutable</key>

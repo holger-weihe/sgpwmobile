@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../models/safeguard_config.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class ConfigurationManager extends ChangeNotifier {
   static const String _configKeyPrefix = 'safeguard_config_';
@@ -36,6 +37,13 @@ class ConfigurationManager extends ChangeNotifier {
       if (configJson != null) {
         final jsonData = jsonDecode(configJson) as Map<String, dynamic>;
         _config = SafeguardConfig.fromJson(jsonData);
+
+        // Older versions stored the Safeguard password in the config.
+        // Rewrite the config without it.
+        if (jsonData.containsKey('authenticationPassword')) {
+          await _storage.write(key: key, value: jsonEncode(_config!.toJson()));
+          appLog('[CONFIG] Removed stored Safeguard password from configuration');
+        }
       } else {
         _config = null;
       }
@@ -98,10 +106,11 @@ class ConfigurationManager extends ChangeNotifier {
 
     try {
       _lastError = null;
-      final updatedConfig = SafeguardConfig(
+      // Keep the rest of the configuration; a pinned certificate belongs to
+      // the old server and must not carry over to a new address.
+      final updatedConfig = _config!.copyWith(
         serverAddress: newAddress,
-        certificateKey: _config!.certificateKey,
-        privateKeyKey: _config!.privateKeyKey,
+        clearPin: newAddress != _config!.serverAddress,
       );
       
       await saveConfig(updatedConfig, username: username ?? _currentUsername);

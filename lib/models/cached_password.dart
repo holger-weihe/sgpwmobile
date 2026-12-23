@@ -78,6 +78,8 @@ class CachedPassword {
     String? encryptedPassword,
     DateTime? cachedAt,
     DateTime? expiresAt,
+    DateTime? accountExpirationDate,
+    DateTime? accountCreatedDate,
   }) {
     return CachedPassword(
       id: id ?? this.id,
@@ -87,6 +89,8 @@ class CachedPassword {
       encryptedPassword: encryptedPassword ?? this.encryptedPassword,
       cachedAt: cachedAt ?? this.cachedAt,
       expiresAt: expiresAt ?? this.expiresAt,
+      accountExpirationDate: accountExpirationDate ?? this.accountExpirationDate,
+      accountCreatedDate: accountCreatedDate ?? this.accountCreatedDate,
     );
   }
 

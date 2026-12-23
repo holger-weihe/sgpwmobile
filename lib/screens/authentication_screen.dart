@@ -1,17 +1,20 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/user.dart';
 import '../services/user_auth_service.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/database_service.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
 class AuthenticationScreen extends StatefulWidget {
   final VoidCallback onLoginSuccess;
   final Function(User)? onUserSelected;
+  final String? initialUsername;
 
   const AuthenticationScreen({
     super.key,
     required this.onLoginSuccess,
     this.onUserSelected,
+    this.initialUsername,
   });
 
   @override
@@ -38,6 +41,9 @@ class _AuthenticationScreenState extends State<AuthenticationScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialUsername != null) {
+      _usernameController.text = widget.initialUsername!;
+    }
     _initializeServices();
     _checkBiometric();
     _loadRegisteredUsers();
@@ -63,7 +69,7 @@ class _AuthenticationScreenState extends State<AuthenticationScreen> {
         _registeredUsers = users;
       });
     } catch (e) {
-      print('Error loading users: $e');
+      appLog('Error loading users: $e');
     }
   }
 
@@ -103,6 +109,14 @@ class _AuthenticationScreenState extends State<AuthenticationScreen> {
   }
 
   Future<void> _handleBiometricLogin(String username) async {
+    // Biometric login unlocks one user's data, so it needs to know which.
+    if (username.trim().isEmpty) {
+      setState(() {
+        _errorMessage = 'Enter your username, then tap "Use Biometric".';
+      });
+      return;
+    }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;

@@ -1,8 +1,96 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
+
+/// A certificate file could not be imported; [message] is written for the user.
+class CertificateImportException implements Exception {
+  final String message;
+
+  /// True when the file's password was wrong (the user may try again).
+  final bool wrongPassword;
+
+  CertificateImportException(this.message, {this.wrongPassword = false});
+
+  @override
+  String toString() => message;
+}
+
+/// A client certificate and its private key, both PEM.
+class CertificateAndKey {
+  final String certificate;
+  final String privateKey;
+  const CertificateAndKey(this.certificate, this.privateKey);
+}
 
 class CertificateService {
+  /// Native channel (Android) that also does the mutual-TLS requests.
+  static const MethodChannel _tlsChannel = MethodChannel('com.example.sgpwmobile/tls');
+
+  /// File extensions of PFX/PKCS#12 files (certificate and key in one file).
+  static const pkcs12Extensions = ['pfx', 'p12'];
+
+  static bool isPkcs12FileName(String name) {
+    final dot = name.lastIndexOf('.');
+    return dot >= 0 && pkcs12Extensions.contains(name.substring(dot + 1).toLowerCase());
+  }
+
+  /// Converts a PFX/PKCS#12 file into the PEM certificate and PKCS#8 PEM
+  /// private key the app stores. Done natively; only Android supports it, as
+  /// certificate login itself is Android-only.
+  static Future<CertificateAndKey> importPkcs12(Uint8List data, String password) async {
+    try {
+      final result = await _tlsChannel.invokeMapMethod<String, String>(
+        'importPkcs12',
+        {'data': data, 'password': password},
+      );
+      final certificate = result?['certificate'];
+      final privateKey = result?['privateKey'];
+      if (certificate == null || privateKey == null) {
+        throw CertificateImportException('The file could not be read.');
+      }
+      return CertificateAndKey(certificate, privateKey);
+    } on MissingPluginException {
+      throw CertificateImportException(
+        'PFX files can only be imported on Android. Use a PEM certificate and key instead.',
+      );
+    } on PlatformException catch (e) {
+      appLog('[CERT] PFX import failed: ${e.code}');
+      switch (e.code) {
+        case 'BAD_PASSWORD':
+          throw CertificateImportException(
+            'The password for this file is wrong.',
+            wrongPassword: true,
+          );
+        case 'NO_KEY':
+          throw CertificateImportException(
+            'This file contains no private key. Export the certificate together with its private key.',
+          );
+        case 'NO_CERTIFICATE':
+          throw CertificateImportException('This file contains no certificate for its private key.');
+        default:
+          throw CertificateImportException('This is not a valid PFX/PKCS#12 file.');
+      }
+    }
+  }
+
+  /// The first PEM block of [type] (e.g. "CERTIFICATE") in [content], or null.
+  static String? _pemBlock(String content, String type) {
+    final match = RegExp(
+      '-----BEGIN $type-----[\\s\\S]*?-----END $type-----',
+    ).firstMatch(content);
+    return match?.group(0);
+  }
+
+  /// The first certificate in a PEM file, or null.
+  static String? extractPemCertificate(String content) =>
+      _pemBlock(content, 'CERTIFICATE');
+
+  /// The first private key (PKCS#8 or PKCS#1 RSA) in a PEM file, or null.
+  /// Lets a single PEM file that holds both certificate and key be used.
+  static String? extractPemPrivateKey(String content) =>
+      _pemBlock(content, 'PRIVATE KEY') ?? _pemBlock(content, 'RSA PRIVATE KEY');
   static const String _certificateKeyPrefix = 'safeguard_certificate_';
   static const String _privateKeyKeyPrefix = 'safeguard_private_key_';
   
@@ -86,20 +174,6 @@ class CertificateService {
     }
   }
 
-  /// Validate certificate format (basic PEM check)
-  static bool isValidPemCertificate(String content) {
-    return content.contains('-----BEGIN CERTIFICATE-----') &&
-        content.contains('-----END CERTIFICATE-----');
-  }
-
-  /// Validate private key format (basic PEM check)
-  static bool isValidPemPrivateKey(String content) {
-    return (content.contains('-----BEGIN RSA PRIVATE KEY-----') ||
-            content.contains('-----BEGIN PRIVATE KEY-----')) &&
-        (content.contains('-----END RSA PRIVATE KEY-----') ||
-            content.contains('-----END PRIVATE KEY-----'));
-  }
-
   /// Get the raw certificate content without PEM headers
   static String getRawCertificateContent(String pemCert) {
     return pemCert
@@ -136,7 +210,7 @@ class CertificateService {
       // Return as hex string
       return sha1Hash.toString();
     } catch (e) {
-      print('[CERT] Error calculating thumbprint: $e');
+      appLog('[CERT] Error calculating thumbprint: $e');
       return '';
     }
   }

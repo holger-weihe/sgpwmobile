@@ -1,16 +1,26 @@
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import '../models/user.dart';
+import 'data_encryption_service.dart';
 import 'database_service.dart';
+import 'package:sgpwmobile/utils/app_log.dart';
 
-/// Service for handling biometric authentication
+/// Service for handling biometric authentication.
+///
+/// Biometric login also unlocks the user's data key. On Android and iOS the
+/// data key is held by a platform key that only biometrics can unlock (Keystore
+/// key / Face ID or Touch ID Keychain item), so the check and the unlock are
+/// one step.
 class BiometricAuthService {
   final DatabaseService _databaseService;
+  final DataEncryptionService _encryptionService;
   final LocalAuthentication _localAuth = LocalAuthentication();
   static const platform = MethodChannel('com.example.sgpwmobile/biometric');
 
-  BiometricAuthService({required DatabaseService databaseService})
-      : _databaseService = databaseService;
+  BiometricAuthService({
+    required this._databaseService,
+    DataEncryptionService? encryptionService,
+  })  : _encryptionService = encryptionService ?? DataEncryptionService();
 
   /// Check if device supports biometric authentication
   Future<bool> canUseBiometric() async {
@@ -31,16 +41,13 @@ class BiometricAuthService {
     }
   }
 
-  /// Enroll biometric for a user (activate biometric auth)
-  /// Note: Does not require authentication during setup - user can authenticate when logging in
+  /// Turn on biometric login for a logged-in user. Asks for Face ID or a
+  /// fingerprint and stores the user's data key so that only biometrics
+  /// can unlock it.
   Future<BiometricResult> enrollBiometric({
     required String username,
   }) async {
     try {
-      // Simply enable biometric support without requiring an authentication test
-      // The actual authentication happens during login
-      final canUseBio = await canUseBiometric();
-      
       final user = await _databaseService.getUser(username);
       if (user == null) {
         return BiometricResult(
@@ -49,17 +56,35 @@ class BiometricAuthService {
         );
       }
 
+      final reason = 'Turn on biometric login for $username';
+      if (!await _encryptionService.usesBiometricBoundKey()) {
+        // No biometric-bound key on this platform: check biometrics here
+        final ok = await _authenticateWithBiometric(reason: reason);
+        if (!ok) {
+          return BiometricResult(
+            success: false,
+            message: 'Biometric check failed or was cancelled.',
+          );
+        }
+      }
+      await _encryptionService.enableBiometric(username, reason: reason);
+
       final updatedUser = user.copyWith(biometricEnabled: true);
       await _databaseService.updateUser(updatedUser);
 
       return BiometricResult(
         success: true,
-        message: canUseBio 
-            ? 'Biometric login enabled successfully! Your fingerprint will be required for authentication.'
-            : 'Biometric support enabled. Please enroll fingerprints in device settings.',
+        message: 'Biometric login turned on.',
+      );
+    } on BiometricKeyException catch (e) {
+      return BiometricResult(success: false, message: e.userMessage);
+    } on EncryptionLockedException {
+      return BiometricResult(
+        success: false,
+        message: 'Log in with your password first, then turn on biometric login.',
       );
     } catch (e) {
-      print('Error enrolling biometric: $e');
+      appLog('Error enrolling biometric: $e');
       return BiometricResult(
         success: false,
         message: 'Failed to enroll biometric: ${e.toString()}',
@@ -80,6 +105,7 @@ class BiometricAuthService {
         );
       }
 
+      await _encryptionService.disableBiometric(username);
       final updatedUser = user.copyWith(biometricEnabled: false);
       await _databaseService.updateUser(updatedUser);
 
@@ -118,10 +144,10 @@ class BiometricAuthService {
       }
 
       // Check biometric availability first
-      print('Checking biometric availability...');
+      appLog('Checking biometric availability...');
       final canCheck = await _localAuth.canCheckBiometrics;
       if (!canCheck) {
-        print('Device cannot check biometrics');
+        appLog('Device cannot check biometrics');
         return BiometricAuthResult(
           success: false,
           message: 'Biometric authentication is not available on this device',
@@ -129,7 +155,7 @@ class BiometricAuthService {
       }
 
       final availableBiometrics = await _localAuth.getAvailableBiometrics();
-      print('Available biometrics: $availableBiometrics');
+      appLog('Available biometrics: $availableBiometrics');
       if (availableBiometrics.isEmpty) {
         return BiometricAuthResult(
           success: false,
@@ -137,18 +163,34 @@ class BiometricAuthService {
         );
       }
 
-      // Authenticate with biometric
-      print('Attempting biometric authentication for user: $username');
-      final isAuthenticated = await _authenticateWithBiometric(
-        reason: 'Authenticate as $username',
-        sensitiveTransaction: true,
-      );
-
-      if (!isAuthenticated) {
-        return BiometricAuthResult(
-          success: false,
-          message: 'Biometric authentication failed. Please try again or use password login.',
-        );
+      appLog('Attempting biometric authentication for user: $username');
+      final reason = 'Authenticate as $username';
+      try {
+        if (!await _encryptionService.usesBiometricBoundKey()) {
+          // No biometric-bound key on this platform: check biometrics here
+          final isAuthenticated = await _authenticateWithBiometric(
+            reason: reason,
+            sensitiveTransaction: true,
+          );
+          if (!isAuthenticated) {
+            return BiometricAuthResult(
+              success: false,
+              message: 'Biometric authentication failed. Please try again or use password login.',
+            );
+          }
+        }
+        // On Android and iOS this shows the biometric prompt: only a
+        // recognised face or fingerprint can unlock the data key, which is
+        // the login check.
+        await _encryptionService.unlockWithBiometric(username, reason: reason);
+      } on BiometricKeyException catch (e) {
+        if (e.code == BiometricKeyException.invalidated ||
+            e.code == BiometricKeyException.notSetUp) {
+          // Nothing left to unlock with: biometric login must be set up again
+          await _encryptionService.disableBiometric(username);
+          await _databaseService.updateUser(user.copyWith(biometricEnabled: false));
+        }
+        return BiometricAuthResult(success: false, message: e.userMessage);
       }
 
       // Update last login time
@@ -161,7 +203,7 @@ class BiometricAuthService {
         user: updatedUser,
       );
     } catch (e) {
-      print('Error in authenticateUser: $e');
+      appLog('Error in authenticateUser: $e');
       return BiometricAuthResult(
         success: false,
         message: 'Authentication error: ${e.toString()}',
@@ -175,56 +217,56 @@ class BiometricAuthService {
     bool sensitiveTransaction = false,
   }) async {
     try {
-      print('Starting biometric authentication: $reason');
+      appLog('Starting biometric authentication: $reason');
       
       // Try native method channel first (AndroidX BiometricPrompt)
       try {
-        print('Attempting native biometric authentication...');
+        appLog('Attempting native biometric authentication...');
         final result = await platform.invokeMethod<bool>(
           'authenticate',
           {'reason': reason},
         );
-        print('Native biometric authentication result: $result');
+        appLog('Native biometric authentication result: $result');
         if (result != null) {
           return result;
         }
       } catch (e) {
-        print('Native biometric authentication failed: $e');
-        print('Falling back to local_auth plugin...');
+        appLog('Native biometric authentication failed: $e');
+        appLog('Falling back to local_auth plugin...');
       }
 
       // Fallback to local_auth if native channel fails
-      print('Checking if device can check biometrics...');
+      appLog('Checking if device can check biometrics...');
       
       final canCheck = await _localAuth.canCheckBiometrics;
-      print('canCheckBiometrics: $canCheck');
+      appLog('canCheckBiometrics: $canCheck');
       
       if (!canCheck) {
-        print('Device cannot check biometrics');
+        appLog('Device cannot check biometrics');
         return false;
       }
       
-      print('Getting available biometrics...');
+      appLog('Getting available biometrics...');
       final availableBiometrics = await _localAuth.getAvailableBiometrics();
-      print('Available biometrics: $availableBiometrics');
+      appLog('Available biometrics: $availableBiometrics');
       
       if (availableBiometrics.isEmpty) {
-        print('No biometrics available on device');
+        appLog('No biometrics available on device');
         return false;
       }
       
-      print('Calling local_auth authenticate with reason: $reason');
+      appLog('Calling local_auth authenticate with reason: $reason');
       final result = await _localAuth.authenticate(
         localizedReason: reason,
       );
-      print('Biometric authentication result: $result');
+      appLog('Biometric authentication result: $result');
       return result;
     } on PlatformException catch (e) {
-      print('PlatformException in biometric auth: ${e.code} - ${e.message}');
+      appLog('PlatformException in biometric auth: ${e.code} - ${e.message}');
       return false;
     } catch (e) {
-      print('Biometric authentication error: $e');
-      print('Error type: ${e.runtimeType}');
+      appLog('Biometric authentication error: $e');
+      appLog('Error type: ${e.runtimeType}');
       return false;
     }
   }

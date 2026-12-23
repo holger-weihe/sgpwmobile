@@ -488,6 +488,10 @@ class _SetupScreenState extends State<SetupScreen> {
       List<Map<String, dynamic>> providers = [
         {'Name': 'local', 'RstsProviderScope': 'rsts:sts:primaryproviderid:local'},
       ];
+      // Set only when the list really came from the appliance. With the
+      // fallback list, a saved provider that is not in it is kept, not
+      // dropped: the appliance may just not be reachable or trusted yet.
+      var providersFromAppliance = false;
 
       // Try to load additional providers from the appliance if server address is available
       if (_serverAddressController.text.isNotEmpty) {
@@ -529,6 +533,7 @@ class _SetupScreenState extends State<SetupScreen> {
             appLog('[PROVIDERS] Parsed ${loadedProviders.length} providers');
             if (loadedProviders.isNotEmpty) {
               providers = loadedProviders;
+              providersFromAppliance = true;
               appLog('[PROVIDERS] ✓ Loaded ${providers.length} providers from appliance: ${providers.map((p) => p['Name']).toList()}');
             } else {
               appLog('[PROVIDERS] No providers parsed from response');
@@ -546,6 +551,18 @@ class _SetupScreenState extends State<SetupScreen> {
       }
       
       if (mounted) {
+        if (!providersFromAppliance &&
+            _selectedAuthProvider != null &&
+            !providers.any((p) => p['Name'] == _selectedAuthProvider)) {
+          appLog('[PROVIDERS] Keeping saved provider $_selectedAuthProvider (list not loaded from appliance)');
+          providers = [
+            ...providers,
+            {
+              'Name': _selectedAuthProvider,
+              if (_savedRstsProviderId != null) 'RstsProviderId': _savedRstsProviderId,
+            },
+          ];
+        }
         setState(() {
           _authenticationProviders = providers;
           appLog('[PROVIDERS] Updated UI with ${_authenticationProviders.length} providers');

@@ -79,5 +79,15 @@ void main() {
       expect(loginErrorMessage(nested),
           'Password authentication failed: Token verification failed');
     });
+
+    test('points to the certificate check for an untrusted certificate', () {
+      // The text the vault showed after an upgrade, before the certificate
+      // was trusted in Setup.
+      final tlsError = Exception(
+          'Password authentication failed: DioException [unknown]: null\n'
+          'Error: HandshakeException: Handshake error in client (OS Error: \n'
+          '\tCERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate');
+      expect(loginErrorMessage(tlsError), untrustedCertificateMessage);
+    });
   });
 }

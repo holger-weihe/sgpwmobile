@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'tls_trust.dart';
+
 /// A Safeguard login failure whose [message] is written for the user.
 class SafeguardLoginException implements Exception {
   final String message;
@@ -55,10 +57,17 @@ String rstsErrorMessage(int? statusCode, Object? data) {
       : 'The appliance rejected the login.';
 }
 
+/// Shown when the appliance's TLS certificate is not trusted.
+const untrustedCertificateMessage =
+    'The appliance\'s certificate is not trusted. Open Safeguard Setup and '
+    'use "Check server certificate" to review and trust it.';
+
 /// A message for the user from any login error: the text of a
-/// [SafeguardLoginException], otherwise the error text without the
-/// "Exception: " prefixes that nested rethrows add.
+/// [SafeguardLoginException], [untrustedCertificateMessage] for a TLS
+/// certificate failure, otherwise the error text without the "Exception: "
+/// prefixes that nested rethrows add.
 String loginErrorMessage(Object error) {
   if (error is SafeguardLoginException) return error.message;
+  if (TlsTrust.isCertificateError(error)) return untrustedCertificateMessage;
   return error.toString().replaceAll('Exception: ', '').trim();
 }

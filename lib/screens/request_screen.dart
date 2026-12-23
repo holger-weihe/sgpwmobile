@@ -28,6 +28,8 @@ class _RequestScreenState extends State<RequestScreen> {
   int? _responseStatusCode;
   String? _errorMessage;
   bool _showFormattedJson = false;
+  // Drives the always-visible scrollbar of the response body
+  final _bodyScrollController = ScrollController();
 
   @override
   void initState() {
@@ -40,6 +42,7 @@ class _RequestScreenState extends State<RequestScreen> {
   void dispose() {
     _endpointController.dispose();
     _bodyController.dispose();
+    _bodyScrollController.dispose();
     super.dispose();
   }
 
@@ -403,17 +406,30 @@ class _RequestScreenState extends State<RequestScreen> {
                                   constraints: const BoxConstraints(
                                     maxHeight: 400,
                                   ),
-                                  // Long lines wrap instead of running past the edge
-                                  child: SingleChildScrollView(
-                                    child: SizedBox(
-                                      width: double.infinity,
-                                      child: SelectableText(
-                                        _showFormattedJson
-                                            ? _formatJson(_responseBody!)
-                                            : _responseBody!,
-                                        style: const TextStyle(
-                                          fontFamily: 'Courier',
-                                          fontSize: 11,
+                                  // Long lines wrap instead of running past the edge.
+                                  // The scrollbar stays visible so a longer body
+                                  // shows that it can be scrolled.
+                                  child: Scrollbar(
+                                    controller: _bodyScrollController,
+                                    thumbVisibility: true,
+                                    trackVisibility: true,
+                                    child: SingleChildScrollView(
+                                      controller: _bodyScrollController,
+                                      child: Padding(
+                                        // Keep the text clear of the scrollbar
+                                        padding: const EdgeInsets.only(right: 14),
+                                        child: SizedBox(
+                                          width: double.infinity,
+                                          child: SelectableText(
+                                            _showFormattedJson
+                                                ? _formatJson(_responseBody!)
+                                                : _responseBody!,
+                                            style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontSize: 11,
+                                              color: Colors.black,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),

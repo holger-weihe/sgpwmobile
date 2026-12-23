@@ -51,6 +51,9 @@ class _SetupScreenState extends State<SetupScreen> {
   String? _certificateContent;
   String? _privateKeyContent;
   bool _isLoading = false;
+  // Set while a browser login waits for its result; completing it cancels
+  // the login.
+  Completer<void>? _browserLoginCancel;
   String? _errorMessage;
   // True after a failed password test login, until the user changes the
   // provider, username or password or tests again.
@@ -666,9 +669,11 @@ class _SetupScreenState extends State<SetupScreen> {
       return;
     }
 
+    final cancel = Completer<void>();
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _browserLoginCancel = cancel;
     });
 
     try {
@@ -687,6 +692,8 @@ class _SetupScreenState extends State<SetupScreen> {
         closeBrowser: closeLoginBrowser,
         rstsProviderId: _selectedAuthProvider != null ? rstsProviderId : null,
         loginHint: loginHint.isNotEmpty ? loginHint : null,
+        returnedToApp: loginBrowserReturns(),
+        cancel: cancel.future,
       );
 
       _currentAuthToken = authToken;
@@ -695,12 +702,27 @@ class _SetupScreenState extends State<SetupScreen> {
       appLog('[SETUP] ✓ Browser login token kept in memory');
 
       if (!mounted) return;
-      setState(() => _isLoading = false);
+      setState(() {
+        _isLoading = false;
+        _browserLoginCancel = null;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('✓ Logged in to Safeguard in the browser'),
           duration: Duration(seconds: 3),
           backgroundColor: Colors.green,
+        ),
+      );
+    } on LoginCancelledException {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _browserLoginCancel = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Browser login cancelled'),
+          duration: Duration(seconds: 3),
         ),
       );
     } catch (e) {
@@ -711,8 +733,16 @@ class _SetupScreenState extends State<SetupScreen> {
                 'Use "Check server certificate" to review and trust it.'
             : 'Browser login failed: $e';
         _isLoading = false;
+        _browserLoginCancel = null;
       });
     }
+  }
+
+  /// Stop waiting for a browser login, for example after the user closed the
+  /// login page without finishing it.
+  void _cancelBrowserLogin() {
+    final cancel = _browserLoginCancel;
+    if (cancel != null && !cancel.isCompleted) cancel.complete();
   }
 
   /// Fetch the appliance's TLS certificate and show it to the user.
@@ -1263,16 +1293,26 @@ class _SetupScreenState extends State<SetupScreen> {
                           : (value) => setState(() => _browserLogin = value),
                     ),
                     const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      onPressed: _isLoading ? null : _testBrowserLogin,
-                      icon: const Icon(Icons.open_in_browser),
-                      label: const Text('Log in with browser'),
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        backgroundColor: Colors.blue,
-                        foregroundColor: Colors.white,
+                    if (_browserLoginCancel != null)
+                      OutlinedButton.icon(
+                        onPressed: _cancelBrowserLogin,
+                        icon: const Icon(Icons.close),
+                        label: const Text('Cancel browser login'),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                      )
+                    else
+                      ElevatedButton.icon(
+                        onPressed: _isLoading ? null : _testBrowserLogin,
+                        icon: const Icon(Icons.open_in_browser),
+                        label: const Text('Log in with browser'),
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          backgroundColor: Colors.blue,
+                          foregroundColor: Colors.white,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

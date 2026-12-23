@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sgpwmobile/services/browser_login.dart';
+import 'package:sgpwmobile/services/login_errors.dart';
 import 'package:sgpwmobile/services/certificate_service.dart';
 import 'package:sgpwmobile/services/safeguard_service.dart';
 
@@ -97,11 +99,38 @@ void main() {
       final cancelled = await LoopbackCodeReceiver.start();
       final cancelledCode = cancelled.code;
       cancelled.close();
-      await expectLater(cancelledCode, throwsA(isA<BrowserLoginException>()));
+      await expectLater(
+          cancelledCode,
+          throwsA(allOf(isA<BrowserLoginCancelledException>(),
+              isA<LoginCancelledException>())));
 
       final timedOut = await LoopbackCodeReceiver.start(
           timeout: const Duration(milliseconds: 50));
-      await expectLater(timedOut.code, throwsA(isA<BrowserLoginException>()));
+      await expectLater(
+          timedOut.code,
+          throwsA(allOf(isA<BrowserLoginException>(),
+              isNot(isA<LoginCancelledException>()))));
+    });
+
+    test('gives up soon after the user is back without a code', () async {
+      final receiver = await LoopbackCodeReceiver.start();
+      receiver.cancelUnlessCodeWithin(const Duration(milliseconds: 50));
+      await expectLater(
+          receiver.code, throwsA(isA<BrowserLoginCancelledException>()));
+    });
+
+    test('a code that arrives within the grace period still wins', () async {
+      final receiver = await LoopbackCodeReceiver.start();
+      receiver.cancelUnlessCodeWithin(const Duration(seconds: 5));
+      expect(await _browserGet(receiver.port, '/?oauth=late-but-ok'), 200);
+      expect(await receiver.code, 'late-but-ok');
+    });
+
+    test('being back after the code has arrived changes nothing', () async {
+      final receiver = await LoopbackCodeReceiver.start();
+      expect(await _browserGet(receiver.port, '/?oauth=done'), 200);
+      receiver.cancelUnlessCodeWithin(Duration.zero);
+      expect(await receiver.code, 'done');
     });
   });
 
@@ -117,6 +146,39 @@ void main() {
         service.authenticateWithBrowser(openBrowser: (_) async => false),
         throwsA(isA<BrowserLoginException>()),
       );
+    });
+
+    test('is cancelled soon after the user returns without logging in',
+        () async {
+      final service = serviceFor('spp.example.com');
+      final returns = StreamController<void>();
+      final stopwatch = Stopwatch()..start();
+      final login = service.authenticateWithBrowser(
+        openBrowser: (_) async {
+          // The user closes the login page without logging in.
+          returns.add(null);
+          return true;
+        },
+        returnedToApp: returns.stream,
+        returnGrace: const Duration(milliseconds: 50),
+      );
+      await expectLater(login, throwsA(isA<LoginCancelledException>()));
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(returns.hasListener, isFalse);
+      await returns.close();
+    });
+
+    test('is cancelled at once when the caller cancels', () async {
+      final service = serviceFor('spp.example.com');
+      final cancel = Completer<void>();
+      final login = service.authenticateWithBrowser(
+        openBrowser: (_) async {
+          cancel.complete();
+          return true;
+        },
+        cancel: cancel.future,
+      );
+      await expectLater(login, throwsA(isA<BrowserLoginCancelledException>()));
     });
 
     test('opens the login URL, receives the code, then exchanges it', () async {

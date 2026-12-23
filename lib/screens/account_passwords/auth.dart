@@ -32,6 +32,7 @@ extension _VaultAuth on _AccountPasswordsScreenState {
           closeBrowser: closeLoginBrowser,
           rstsProviderId: config.authenticationRstsProviderId,
           loginHint: config.authenticationUsername,
+          returnedToApp: loginBrowserReturns(),
         );
         appLog('[AUTH_FALLBACK] ✅ Browser login successful');
         return token;

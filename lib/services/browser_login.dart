@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 
 import '../utils/app_log.dart';
+import 'login_errors.dart';
 
 /// Building blocks for Safeguard's interactive browser login: the OAuth 2.0
 /// authorization code flow with PKCE (RFC 7636), as the rSTS implements it
@@ -99,6 +100,14 @@ class BrowserLoginException implements Exception {
   String toString() => message;
 }
 
+/// The user left the browser login without finishing it, or cancelled it in
+/// the app. It is both a [BrowserLoginException] and a
+/// [LoginCancelledException], so callers can treat it as a plain cancel.
+class BrowserLoginCancelledException extends BrowserLoginException
+    implements LoginCancelledException {
+  BrowserLoginCancelledException() : super('Browser login cancelled');
+}
+
 /// Waits on a loopback port for the rSTS redirect that carries the
 /// authorization code.
 ///
@@ -111,6 +120,7 @@ class LoopbackCodeReceiver {
   final List<HttpServer> _servers;
   final Completer<String> _code = Completer<String>();
   Timer? _timer;
+  Timer? _graceTimer;
 
   LoopbackCodeReceiver._(this._servers) {
     // A failure (cancel, timeout) may happen before anyone waits for the
@@ -191,17 +201,31 @@ class LoopbackCodeReceiver {
     _shutDown();
   }
 
-  void _fail(String message) {
+  void _fail(String message) => _failWith(BrowserLoginException(message));
+
+  void _failWith(BrowserLoginException error) {
     if (_code.isCompleted) return;
-    _code.completeError(BrowserLoginException(message));
+    _code.completeError(error);
     _shutDown();
   }
 
-  /// Stop waiting. A pending [code] fails as cancelled.
-  void close() => _fail('Browser login cancelled');
+  /// Stop waiting. A pending [code] fails with a
+  /// [BrowserLoginCancelledException].
+  void close() => _failWith(BrowserLoginCancelledException());
+
+  /// The user is back in the app. If no code arrives within [grace], they
+  /// left the login page without finishing it: stop waiting. After a
+  /// finished login the rSTS redirect reaches the listener while the login
+  /// page is still open, so the code is already there by then.
+  void cancelUnlessCodeWithin(Duration grace) {
+    if (_code.isCompleted) return;
+    _graceTimer?.cancel();
+    _graceTimer = Timer(grace, close);
+  }
 
   void _shutDown() {
     _timer?.cancel();
+    _graceTimer?.cancel();
     // Let the response to the browser go out before closing.
     Future<void>.delayed(const Duration(milliseconds: 200), () async {
       for (final server in _servers) {

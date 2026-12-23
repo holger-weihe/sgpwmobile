@@ -207,15 +207,29 @@ class SafeguardService {
   /// could not. [closeBrowser] is called once the code has arrived, to hide
   /// an in-app browser again. [rstsProviderId] and [loginHint] are optional
   /// hints for the rSTS login page.
+  ///
+  /// Each event on [returnedToApp] means the user came back to the app from
+  /// the login page. If no code arrives within [returnGrace] after that,
+  /// the login is given up as cancelled instead of waiting for [timeout].
+  /// When [cancel] completes, the login is cancelled at once. Both end in a
+  /// [BrowserLoginCancelledException].
   Future<AuthToken> authenticateWithBrowser({
     required Future<bool> Function(Uri url) openBrowser,
     Future<void> Function()? closeBrowser,
     String? rstsProviderId,
     String? loginHint,
     Duration timeout = const Duration(minutes: 5),
+    Stream<void>? returnedToApp,
+    Duration returnGrace = const Duration(seconds: 3),
+    Future<void>? cancel,
   }) async {
     final pkce = PkcePair.generate();
     final receiver = await LoopbackCodeReceiver.start(timeout: timeout);
+    final returnSubscription = returnedToApp?.listen((_) {
+      appLog('[AUTH_BROWSER] Back in the app, waiting ${returnGrace.inSeconds}s for the login result');
+      receiver.cancelUnlessCodeWithin(returnGrace);
+    });
+    cancel?.then((_) => receiver.close());
     try {
       final authorizeUri = buildRstsAuthorizeUri(
         serverAddress: serverAddress,
@@ -252,6 +266,7 @@ class SafeguardService {
       appLog('[AUTH_BROWSER] ✗ Browser login failed: $e');
       rethrow;
     } finally {
+      await returnSubscription?.cancel();
       receiver.close();
     }
   }

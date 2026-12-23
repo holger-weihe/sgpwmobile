@@ -168,6 +168,54 @@ void main() {
       await returns.close();
     });
 
+    test('waits for the foreground before exchanging the code', () async {
+      // Nothing listens on port 1, so the exchange fails once it runs.
+      final service = serviceFor('127.0.0.1:1');
+      final foreground = Completer<void>();
+      var waited = false;
+      var finished = false;
+      final login = service.authenticateWithBrowser(
+        openBrowser: (url) async {
+          final port = int.parse(url.queryParameters['port']!);
+          await _browserGet(port, '/?oauth=the-code');
+          return true;
+        },
+        untilInForeground: () {
+          waited = true;
+          return foreground.future;
+        },
+      ).whenComplete(() => finished = true);
+      login.ignore();
+
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(waited, isTrue);
+      expect(finished, isFalse);
+
+      foreground.complete();
+      await expectLater(
+        login,
+        throwsA(isA<BrowserLoginException>().having(
+            (e) => e.message, 'message', contains('reach the appliance'))),
+      );
+    });
+
+    test('a cancel while waiting for the foreground stops the login',
+        () async {
+      final service = serviceFor('127.0.0.1:1');
+      final cancel = Completer<void>();
+      final login = service.authenticateWithBrowser(
+        openBrowser: (url) async {
+          final port = int.parse(url.queryParameters['port']!);
+          await _browserGet(port, '/?oauth=the-code');
+          cancel.complete();
+          return true;
+        },
+        cancel: cancel.future,
+        untilInForeground: () => Completer<void>().future,
+      );
+      await expectLater(login, throwsA(isA<BrowserLoginCancelledException>()));
+    });
+
     test('is cancelled at once when the caller cancels', () async {
       final service = serviceFor('spp.example.com');
       final cancel = Completer<void>();

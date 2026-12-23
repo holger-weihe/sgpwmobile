@@ -693,6 +693,7 @@ class _SetupScreenState extends State<SetupScreen> {
         rstsProviderId: _selectedAuthProvider != null ? rstsProviderId : null,
         loginHint: loginHint.isNotEmpty ? loginHint : null,
         returnedToApp: loginBrowserReturns(),
+        untilInForeground: appInForeground,
         cancel: cancel.future,
       );
 

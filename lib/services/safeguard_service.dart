@@ -213,6 +213,10 @@ class SafeguardService {
   /// the login is given up as cancelled instead of waiting for [timeout].
   /// When [cancel] completes, the login is cancelled at once. Both end in a
   /// [BrowserLoginCancelledException].
+  ///
+  /// [untilInForeground] is awaited after the code has arrived and before it
+  /// is exchanged with the appliance: Android blocks network access while
+  /// the login page hides the app. It is bounded by [timeout] and [cancel].
   Future<AuthToken> authenticateWithBrowser({
     required Future<bool> Function(Uri url) openBrowser,
     Future<void> Function()? closeBrowser,
@@ -222,6 +226,7 @@ class SafeguardService {
     Stream<void>? returnedToApp,
     Duration returnGrace = const Duration(seconds: 3),
     Future<void>? cancel,
+    Future<void> Function()? untilInForeground,
   }) async {
     final pkce = PkcePair.generate();
     final receiver = await LoopbackCodeReceiver.start(timeout: timeout);
@@ -251,6 +256,19 @@ class SafeguardService {
         } catch (_) {
           // Nothing to close, or the platform can't: the user closes it.
         }
+      }
+
+      if (untilInForeground != null) {
+        appLog('[AUTH_BROWSER] Waiting for the app to be in the foreground');
+        var cancelled = false;
+        await Future.any<void>([
+          untilInForeground(),
+          if (cancel != null) cancel.then((_) => cancelled = true),
+        ]).timeout(timeout, onTimeout: () {
+          throw BrowserLoginException(
+              'The browser login was not finished in time. Please try again.');
+        });
+        if (cancelled) throw BrowserLoginCancelledException();
       }
 
       final rstsToken = await _exchangeAuthorizationCode(code, pkce.verifier);

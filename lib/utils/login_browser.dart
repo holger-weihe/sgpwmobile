@@ -21,6 +21,27 @@ Future<void> closeLoginBrowser() async {
   }
 }
 
+/// Completes once the app is in the foreground, for
+/// [SafeguardService.authenticateWithBrowser]'s `untilInForeground`.
+///
+/// Android blocks network access for apps in the background (the
+/// APP_BACKGROUND firewall chain). The authorization code reaches the
+/// loopback listener while the Custom Tab still hides the app, but the
+/// code exchange with the appliance has to wait until the user is back.
+Future<void> appInForeground() {
+  final state = WidgetsBinding.instance.lifecycleState;
+  if (state == null || state == AppLifecycleState.resumed) {
+    return Future<void>.value();
+  }
+  final done = Completer<void>();
+  late final AppLifecycleListener listener;
+  listener = AppLifecycleListener(onResume: () {
+    listener.dispose();
+    if (!done.isCompleted) done.complete();
+  });
+  return done.future;
+}
+
 /// Fires each time the user comes back to the app from the login page, for
 /// [SafeguardService.authenticateWithBrowser]'s `returnedToApp`.
 ///

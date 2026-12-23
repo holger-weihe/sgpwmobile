@@ -294,14 +294,14 @@ class SafeguardService {
     }
   }
 
-  /// Set API token from password authentication for use in API requests
-  /// This allows password-authenticated users to make API calls
+  /// Sets the API token used for later API requests. Despite the name, it is
+  /// called after every kind of login: certificate, password or browser.
   void setPasswordAuthToken(AuthToken? token) {
     _passwordAuthToken = token;
     if (token != null) {
-      appLog('[AUTH] Password auth token set (expires: ${token.expiresAt})');
+      appLog('[AUTH] API token set (expires: ${token.expiresAt})');
     } else {
-      appLog('[AUTH] Password auth token cleared');
+      appLog('[AUTH] API token cleared');
     }
   }
 

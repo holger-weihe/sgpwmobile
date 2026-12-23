@@ -185,7 +185,14 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   Future<void> _pickAvatar() async {
     try {
       final ImagePicker picker = ImagePicker();
-      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+      final XFile? image = await picker.pickImage(
+        source: ImageSource.gallery,
+        // Scale down and recompress: the largest avatar is 100 dp wide, so
+        // this is enough for any screen density and keeps storage small.
+        maxWidth: AvatarService.maxDimension,
+        maxHeight: AvatarService.maxDimension,
+        imageQuality: AvatarService.jpegQuality,
+      );
 
       if (image != null) {
         await _avatarService.saveAvatar(widget.currentUsername, image.path);
@@ -242,6 +249,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         // Delete all user-specific data
         await _certificateService.deleteCertificates(username: username);
         await _configManager.deleteConfig(username: username);
+        await _avatarService.deleteAvatar(username);
         await DataEncryptionService().deleteKey(username);
 
         if (mounted) {
@@ -331,6 +339,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                   },
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
             ),
             child: _isDeleting
                 ? const SizedBox(
@@ -469,6 +478,7 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                           label: const Text('Delete'),
                                           style: ElevatedButton.styleFrom(
                                             backgroundColor: Colors.red,
+                                            foregroundColor: Colors.white,
                                           ),
                                         ),
                                     ],

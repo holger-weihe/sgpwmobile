@@ -5,6 +5,13 @@ import 'package:sgpwmobile/utils/app_log.dart';
 
 class AvatarService {
   static const String _prefix = 'user_avatar_';
+
+  /// Longest side, in pixels, an avatar is scaled down to when picked. The
+  /// largest avatar shown is 100 dp wide, about 350 px on a dense screen.
+  static const double maxDimension = 384;
+
+  /// JPEG quality used when the picked image is recompressed.
+  static const int jpegQuality = 85;
   final FlutterSecureStorage _secureStorage;
 
   AvatarService() : _secureStorage = const FlutterSecureStorage();
@@ -28,6 +35,7 @@ class AvatarService {
       final base64String = base64Encode(bytes);
       final key = _getAvatarKey(username);
       await _secureStorage.write(key: key, value: base64String);
+      appLog('[AVATAR] Saved avatar for $username (${bytes.length} bytes)');
     } catch (e) {
       appLog('Error saving avatar for $username: $e');
       rethrow;

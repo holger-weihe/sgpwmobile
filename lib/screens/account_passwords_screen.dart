@@ -455,30 +455,27 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Render tree nodes from preferences or offline storage
-                    ...treeStructure.asMap().entries.map((entry) {
-                      final rootNode = entry.value;
-                      try {
-                        return _buildTreeNode(
-                          rootNode,
-                          'root_node_${entry.key}',
-                          depth: 0,
-                        );
-                      } catch (e) {
-                        appLog('[ERROR] Failed to render tree node: $e');
-                        return Center(child: Text('Error rendering node: $e'));
-                      }
-                    }),
-                  ],
-                ),
+            Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Render tree nodes from preferences or offline storage
+                  ...treeStructure.asMap().entries.map((entry) {
+                    final rootNode = entry.value;
+                    try {
+                      return _buildTreeNode(
+                        rootNode,
+                        'root_node_${entry.key}',
+                        depth: 0,
+                      );
+                    } catch (e) {
+                      appLog('[ERROR] Failed to render tree node: $e');
+                      return Center(child: Text('Error rendering node: $e'));
+                    }
+                  }),
+                ],
               ),
             ),
           ],

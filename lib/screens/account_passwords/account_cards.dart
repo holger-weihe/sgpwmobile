@@ -625,7 +625,7 @@ extension _VaultCards on _AccountPasswordsScreenState {
         }
         
         return ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 300, maxWidth: 600),
+          constraints: const BoxConstraints(maxWidth: 600),
           child: Padding(
             padding: EdgeInsets.only(left: depth * 8.0),
             child: _buildAccountCard(displayNode, 'tree_account_$nodeKey'),
@@ -694,7 +694,7 @@ extension _VaultCards on _AccountPasswordsScreenState {
         appLog('[TREE] Final displayNode before rendering: Id=${displayNode['Id']}, Name=${displayNode['Name']}, CreatedDate=${displayNode['CreatedDate']}, ExpirationDate=${displayNode['ExpirationDate']}');
         
         return ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 300, maxWidth: 600),
+          constraints: const BoxConstraints(maxWidth: 600),
           child: Padding(
             padding: EdgeInsets.only(left: depth * 8.0),
             child: _buildAccountCard(displayNode, 'tree_account_$nodeKey'),
@@ -739,7 +739,7 @@ extension _VaultCards on _AccountPasswordsScreenState {
 
       // For folders with no children, still show them
       return ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 300, maxWidth: 600),
+        constraints: const BoxConstraints(maxWidth: 600),
         child: Container(
           margin: EdgeInsets.only(
             left: depth * 2.0,
@@ -872,17 +872,12 @@ extension _VaultCards on _AccountPasswordsScreenState {
             borderRadius: BorderRadius.circular(4),
             border: Border.all(color: isWarning ? Colors.red.shade200 : Colors.grey.shade200),
           ),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 13,
-                fontFamily: 'monospace',
-                color: isWarning ? Colors.red.shade700 : Colors.black,
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: 13,
+              fontFamily: 'monospace',
+              color: isWarning ? Colors.red.shade700 : Colors.black,
             ),
           ),
         ),

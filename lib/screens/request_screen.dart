@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import '../models/api_request.dart';
 import '../services/configuration_manager.dart';
 import '../services/safeguard_service.dart';
@@ -31,8 +32,8 @@ class _RequestScreenState extends State<RequestScreen> {
   @override
   void initState() {
     super.initState();
-    // Set a default friendly endpoint
-    _endpointController.text = '/service/core/v4/Users';
+    // Default to an endpoint every user may read (Users needs admin rights)
+    _endpointController.text = '/service/core/v4/Me';
   }
 
   @override
@@ -89,6 +90,7 @@ class _RequestScreenState extends State<RequestScreen> {
       );
 
       final response = await widget.safeguardService.executeApiRequest(request);
+      if (!mounted) return;
 
       setState(() {
         _responseStatusCode = response.statusCode;
@@ -103,6 +105,7 @@ class _RequestScreenState extends State<RequestScreen> {
         _isExecuting = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = 'Error: $e';
         _isExecuting = false;
@@ -120,8 +123,9 @@ class _RequestScreenState extends State<RequestScreen> {
     }
   }
 
-  void _copyToClipboard(String text) {
-    // For a production app, use the clipboard package
+  Future<void> _copyToClipboard(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Response copied to clipboard')),
     );
@@ -399,11 +403,11 @@ class _RequestScreenState extends State<RequestScreen> {
                                   constraints: const BoxConstraints(
                                     maxHeight: 400,
                                   ),
+                                  // Long lines wrap instead of running past the edge
                                   child: SingleChildScrollView(
-                                    scrollDirection: Axis.vertical,
-                                    child: SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Text(
+                                    child: SizedBox(
+                                      width: double.infinity,
+                                      child: SelectableText(
                                         _showFormattedJson
                                             ? _formatJson(_responseBody!)
                                             : _responseBody!,

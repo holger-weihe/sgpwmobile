@@ -642,7 +642,7 @@ class SafeguardService {
           statusCode: response.statusCode ?? 0,
           body: responseBody,
           isSuccess: isSuccess,
-          errorMessage: isSuccess ? null : 'API Error: ${response.data}',
+          errorMessage: isSuccess ? null : apiErrorMessage(response.statusCode ?? 0, responseBody),
         );
       } else {
         // For certificate auth, use native HTTPS
@@ -664,7 +664,7 @@ class SafeguardService {
           statusCode: response['statusCode'],
           body: response['body'],
           isSuccess: isSuccess,
-          errorMessage: isSuccess ? null : 'API Error: ${response['body']}',
+          errorMessage: isSuccess ? null : apiErrorMessage(response['statusCode'] as int, response['body'] as String?),
         );
       }
     } catch (e) {

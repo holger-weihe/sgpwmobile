@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:io';
 import 'dart:async';
+import 'dart:typed_data';
 import '../models/safeguard_config.dart';
 import '../models/user.dart';
 import '../models/auth_token.dart';
@@ -12,6 +13,7 @@ import '../services/safeguard_service.dart';
 import '../services/tls_trust.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
 import 'package:sgpwmobile/utils/login_browser.dart';
+import '../widgets/safeguard_password_dialog.dart';
 
 class SetupScreen extends StatefulWidget {
   final ConfigurationManager configManager;
@@ -186,26 +188,36 @@ class _SetupScreenState extends State<SetupScreen> {
   /// Get the current authentication token from password authentication
   AuthToken? getCurrentAuthToken() => _currentAuthToken;
 
+  /// Pick the client certificate: a PFX/PKCS#12 file (certificate and key in
+  /// one file), or a PEM file, which may also contain the private key.
   Future<void> _pickCertificate() async {
     try {
       final result = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['pem', 'crt', 'cer'],
+        allowedExtensions: [...CertificateService.pkcs12Extensions, 'pem', 'crt', 'cer'],
       );
 
       if (result != null && result.files.isNotEmpty) {
         final file = result.files.first;
-        final content = await File(file.path!).readAsString();
 
-        if (!CertificateService.isValidPemCertificate(content)) {
-          setState(() {
-            _errorMessage = 'Invalid certificate format. Expected PEM format.';
-          });
+        if (CertificateService.isPkcs12FileName(file.name)) {
+          await _importPkcs12File(file.name, await File(file.path!).readAsBytes());
           return;
         }
 
+        final content = await File(file.path!).readAsString();
+        final certificate = CertificateService.extractPemCertificate(content);
+        if (certificate == null) {
+          setState(() {
+            _errorMessage = 'Invalid certificate format. Select a PFX/P12 file or a PEM certificate.';
+          });
+          return;
+        }
+        final privateKey = CertificateService.extractPemPrivateKey(content);
+
         setState(() {
-          _certificateContent = content;
+          _certificateContent = certificate;
+          if (privateKey != null) _privateKeyContent = privateKey;
           _errorMessage = null;
         });
       }
@@ -213,6 +225,51 @@ class _SetupScreenState extends State<SetupScreen> {
       setState(() {
         _errorMessage = 'Failed to read certificate: $e';
       });
+    }
+  }
+
+  /// Ask for the PFX file's password and convert the file into the PEM
+  /// certificate and private key. A wrong password asks again.
+  Future<void> _importPkcs12File(String fileName, Uint8List data) async {
+    String? hint;
+    while (mounted) {
+      final password = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => SafeguardPasswordDialog(
+          username: '',
+          title: 'Certificate file password',
+          message: hint ?? 'Enter the password for $fileName. Leave it empty if the file has none.',
+          submitLabel: 'Import',
+          allowEmpty: true,
+        ),
+      );
+      if (password == null) return; // cancelled
+
+      setState(() => _isLoading = true);
+      try {
+        final imported = await CertificateService.importPkcs12(data, password);
+        if (!mounted) return;
+        setState(() {
+          _certificateContent = imported.certificate;
+          _privateKeyContent = imported.privateKey;
+          _errorMessage = null;
+          _isLoading = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Certificate and private key loaded from $fileName')),
+        );
+        return;
+      } on CertificateImportException catch (e) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        if (e.wrongPassword) {
+          hint = 'The password for $fileName is wrong. Try again.';
+          continue;
+        }
+        setState(() => _errorMessage = e.message);
+        return;
+      }
     }
   }
 
@@ -227,7 +284,8 @@ class _SetupScreenState extends State<SetupScreen> {
         final file = result.files.first;
         final content = await File(file.path!).readAsString();
 
-        if (!CertificateService.isValidPemPrivateKey(content)) {
+        final privateKey = CertificateService.extractPemPrivateKey(content);
+        if (privateKey == null) {
           setState(() {
             _errorMessage = 'Invalid private key format. Expected PEM format.';
           });
@@ -235,7 +293,7 @@ class _SetupScreenState extends State<SetupScreen> {
         }
 
         setState(() {
-          _privateKeyContent = content;
+          _privateKeyContent = privateKey;
           _errorMessage = null;
         });
       }
@@ -911,7 +969,9 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Optional: PEM client certificate for certificate login',
+                      'Optional: client certificate for certificate login. '
+                      'A PFX/P12 file holds the certificate and its private key in one file. '
+                      'A PEM file may also contain the private key.',
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 12),
@@ -961,7 +1021,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     ElevatedButton.icon(
                       onPressed: _isLoading ? null : _pickCertificate,
                       icon: const Icon(Icons.upload_file),
-                      label: const Text('Select Certificate'),
+                      label: const Text('Select Certificate (PFX or PEM)'),
                     ),
                     const SizedBox(height: 24),
                     const Text(
@@ -973,7 +1033,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Optional: PEM private key for the client certificate',
+                      'Only needed for a PEM certificate whose file does not contain the private key',
                       style: TextStyle(fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 12),

@@ -1,11 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Asks for the Safeguard password for one login. The password is returned
-/// to the caller and never stored.
+/// Asks for a password: by default the Safeguard password for one login.
+/// The password is returned to the caller and never stored.
 class SafeguardPasswordDialog extends StatefulWidget {
   final String username;
+  final String title;
 
-  const SafeguardPasswordDialog({super.key, required this.username});
+  /// Defaults to asking for the Safeguard password of [username].
+  final String? message;
+  final String submitLabel;
+
+  /// Whether an empty password may be submitted (e.g. a PFX file without one).
+  final bool allowEmpty;
+
+  const SafeguardPasswordDialog({
+    super.key,
+    required this.username,
+    this.title = 'Safeguard login',
+    this.message,
+    this.submitLabel = 'Log in',
+    this.allowEmpty = false,
+  });
 
   @override
   State<SafeguardPasswordDialog> createState() => _SafeguardPasswordDialogState();
@@ -21,7 +36,7 @@ class _SafeguardPasswordDialogState extends State<SafeguardPasswordDialog> {
   }
 
   void _submit() {
-    if (_controller.text.isNotEmpty) {
+    if (widget.allowEmpty || _controller.text.isNotEmpty) {
       Navigator.of(context).pop(_controller.text);
     }
   }
@@ -29,12 +44,12 @@ class _SafeguardPasswordDialogState extends State<SafeguardPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Safeguard login'),
+      title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Enter the Safeguard password for ${widget.username}.'),
+          Text(widget.message ?? 'Enter the Safeguard password for ${widget.username}.'),
           const SizedBox(height: 16),
           TextField(
             controller: _controller,
@@ -56,7 +71,7 @@ class _SafeguardPasswordDialogState extends State<SafeguardPasswordDialog> {
         ),
         ElevatedButton(
           onPressed: _submit,
-          child: const Text('Log in'),
+          child: Text(widget.submitLabel),
         ),
       ],
     );

@@ -10,11 +10,17 @@ import org.bouncycastle.cert.X509CertificateHolder
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.openssl.jcajce.JcaPEMKeyConverter
+import org.bouncycastle.openssl.PEMKeyPair
 import org.bouncycastle.asn1.pkcs.PrivateKeyInfo
+import org.bouncycastle.util.io.pem.PemObject
+import org.bouncycastle.util.io.pem.PemWriter
 import java.io.BufferedReader
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.StringReader
+import java.io.StringWriter
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
@@ -76,6 +82,24 @@ class TlsChannelHandler(private val context: Context) {
                         }
                     }.start()
                 }
+                "importPkcs12" -> {
+                    // Key derivation for the file's password can take a moment
+                    Thread {
+                        try {
+                            val data = call.argument<ByteArray>("data")
+                                ?: throw Pkcs12Exception("INVALID_FILE", "No file data")
+                            val password = (call.argument<String>("password") ?: "").toCharArray()
+                            val pems = importPkcs12(data, password)
+                            mainHandler.post { result.success(pems) }
+                        } catch (e: Pkcs12Exception) {
+                            android.util.Log.e(TAG, "PKCS#12 import failed: ${e.code}")
+                            mainHandler.post { result.error(e.code, e.message, null) }
+                        } catch (e: Exception) {
+                            android.util.Log.e(TAG, "PKCS#12 import failed: ${e.javaClass.simpleName}")
+                            mainHandler.post { result.error("INVALID_FILE", e.message, null) }
+                        }
+                    }.start()
+                }
                 else -> result.notImplemented()
             }
         }
@@ -97,7 +121,8 @@ class TlsChannelHandler(private val context: Context) {
         try {
             // Create SSL context with client certificate and verifying trust manager
             val sslContext = createSSLContextWithClientCert(certPath, keyPath, pinnedSha256)
-            connection.sslSocketFactory = sslContext.socketFactory
+            // TLS 1.2 only, see Tls12SocketFactory
+            connection.sslSocketFactory = Tls12SocketFactory(sslContext.socketFactory)
 
             // Standard hostname verification. A certificate the user explicitly
             // pinned is accepted for this server even if its name does not match
@@ -188,7 +213,7 @@ class TlsChannelHandler(private val context: Context) {
             val kmf = KeyManagerFactory.getInstance("X509")
             kmf.init(keyStore, keyPassword)
 
-            // TLS 1.2+ (negotiates TLS 1.3 where available)
+            // Protocol version is limited to TLS 1.2 by Tls12SocketFactory
             val sslContext = SSLContext.getInstance("TLS")
 
             // Verify the server against the platform trust store, falling back
@@ -241,6 +266,90 @@ class TlsChannelHandler(private val context: Context) {
         }
     }
 
+    /**
+     * Restricts client-certificate connections to TLS 1.2.
+     *
+     * Under TLS 1.3 the Safeguard rSTS asks for the client certificate only
+     * after the handshake (post-handshake authentication), which Android's
+     * TLS stack does not support: the certificate is never sent and the
+     * appliance answers "Invalid credentials". Under TLS 1.2 it asks during
+     * the handshake, so the certificate is presented.
+     */
+    private class Tls12SocketFactory(
+        private val delegate: javax.net.ssl.SSLSocketFactory
+    ) : javax.net.ssl.SSLSocketFactory() {
+        private fun tls12(socket: java.net.Socket): java.net.Socket {
+            (socket as? javax.net.ssl.SSLSocket)?.enabledProtocols = arrayOf("TLSv1.2")
+            return socket
+        }
+
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+        override fun createSocket(s: java.net.Socket, host: String, port: Int, autoClose: Boolean) =
+            tls12(delegate.createSocket(s, host, port, autoClose))
+        override fun createSocket(host: String, port: Int) =
+            tls12(delegate.createSocket(host, port))
+        override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int) =
+            tls12(delegate.createSocket(host, port, localHost, localPort))
+        override fun createSocket(host: java.net.InetAddress, port: Int) =
+            tls12(delegate.createSocket(host, port))
+        override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int) =
+            tls12(delegate.createSocket(address, port, localAddress, localPort))
+        override fun createSocket(): java.net.Socket = tls12(delegate.createSocket())
+    }
+
+    /** A PKCS#12 import failure; [code] is passed to Dart as the error code. */
+    private class Pkcs12Exception(val code: String, message: String) : Exception(message)
+
+    /**
+     * Reads a PFX/PKCS#12 file and returns its client certificate and private
+     * key as PEM ("certificate": CERTIFICATE, "privateKey": PKCS#8 PRIVATE KEY),
+     * the format the rest of the app stores and uses.
+     *
+     * Uses the bundled Bouncy Castle provider directly, so files protected
+     * with AES (OpenSSL 3, current Windows) or the older 3DES/RC2 schemes all
+     * work on every Android version.
+     */
+    private fun importPkcs12(data: ByteArray, password: CharArray): Map<String, String> {
+        val keyStore = KeyStore.getInstance("PKCS12", BouncyCastleProvider())
+        try {
+            keyStore.load(ByteArrayInputStream(data), password)
+        } catch (e: IOException) {
+            val text = (e.message ?: "") + " " + (e.cause?.message ?: "")
+            val wrongPassword = text.contains("password", ignoreCase = true) ||
+                text.contains("mac", ignoreCase = true) ||
+                e.cause is java.security.UnrecoverableKeyException
+            throw Pkcs12Exception(
+                if (wrongPassword) "BAD_PASSWORD" else "INVALID_FILE",
+                e.message ?: "Could not read the file"
+            )
+        }
+
+        val alias = keyStore.aliases().toList().firstOrNull { keyStore.isKeyEntry(it) }
+            ?: throw Pkcs12Exception("NO_KEY", "The file contains no private key")
+        val key = try {
+            keyStore.getKey(alias, password)
+        } catch (e: java.security.UnrecoverableKeyException) {
+            throw Pkcs12Exception("BAD_PASSWORD", e.message ?: "Could not unlock the private key")
+        }
+        val privateKey = key as? PrivateKey
+            ?: throw Pkcs12Exception("NO_KEY", "The file contains no private key")
+        val certificate = keyStore.getCertificate(alias) as? X509Certificate
+            ?: throw Pkcs12Exception("NO_CERTIFICATE", "The file contains no certificate for its private key")
+
+        return mapOf(
+            "certificate" to toPem("CERTIFICATE", certificate.encoded),
+            // PrivateKey.encoded is PKCS#8, which parsePrivateKeyFromPem reads
+            "privateKey" to toPem("PRIVATE KEY", privateKey.encoded)
+        )
+    }
+
+    private fun toPem(type: String, der: ByteArray): String {
+        val out = StringWriter()
+        PemWriter(out).use { it.writeObject(PemObject(type, der)) }
+        return out.toString()
+    }
+
     private fun parseCertificateFromPem(pemContent: String): X509Certificate {
         try {
             val pemParser = PEMParser(StringReader(pemContent))
@@ -263,8 +372,12 @@ class TlsChannelHandler(private val context: Context) {
             val pemParser = PEMParser(StringReader(pemContent))
             val obj = pemParser.readObject()
 
-            val privateKeyInfo = obj as? PrivateKeyInfo
-                ?: throw IllegalArgumentException("PEM object is not PrivateKeyInfo: ${obj?.javaClass?.name}")
+            // PKCS#8 ("BEGIN PRIVATE KEY") or PKCS#1 ("BEGIN RSA PRIVATE KEY")
+            val privateKeyInfo = when (obj) {
+                is PrivateKeyInfo -> obj
+                is PEMKeyPair -> obj.privateKeyInfo
+                else -> throw IllegalArgumentException("PEM object is not a private key: ${obj?.javaClass?.name}")
+            }
             pemParser.close()
 
             // Don't specify "BC" provider - use the default provider for RSA

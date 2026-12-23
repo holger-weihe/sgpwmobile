@@ -63,7 +63,7 @@ class BiometricAuthService {
         if (!ok) {
           return BiometricResult(
             success: false,
-            message: 'Face ID or fingerprint check failed or was cancelled.',
+            message: 'Biometric check failed or was cancelled.',
           );
         }
       }

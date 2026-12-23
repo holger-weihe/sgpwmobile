@@ -452,16 +452,20 @@ class BiometricKeyException implements Exception {
 
   BiometricKeyException(this.code);
 
+  static bool get _isIOS => !kIsWeb && Platform.isIOS;
+
   String get userMessage {
     switch (code) {
       case cancelled:
-        return 'Face ID or fingerprint check cancelled.';
+        return _isIOS ? 'Face ID check cancelled.' : 'Fingerprint check cancelled.';
       case lockout:
         return 'Too many attempts. Try again later or log in with your password.';
       case notAvailable:
-        return 'Face ID or fingerprint login isn\'t available on this device. Check that a face or fingerprint is enrolled and a passcode is set.';
+        return _isIOS
+            ? 'Face ID login isn\'t available on this device. Check that Face ID is set up and a passcode is set.'
+            : 'Fingerprint login isn\'t available on this device. Check that a fingerprint is enrolled and a screen lock is set.';
       case invalidated:
-        return 'The faces or fingerprints on this device changed, so biometric login was turned off. '
+        return '${_isIOS ? 'The Face ID data' : 'The fingerprints'} on this device changed, so biometric login was turned off. '
             'Log in with your password and turn it on again in Account settings.';
       case notSetUp:
         return 'Biometric login needs to be set up again. '

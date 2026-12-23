@@ -192,6 +192,16 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     );
   }
 
+  /// Lower-case text a search is matched against: the name shown on the
+  /// account card and the account's login name, so either can be searched.
+  String _accountSearchText(Map<String, dynamic> account) {
+    return [
+      account['Name'],
+      account['AccountName'],
+      account['accountName'],
+    ].whereType<Object>().map((v) => v.toString()).join('\n').toLowerCase();
+  }
+
   /// Filter tree structure based on search query
   List<Map<String, dynamic>> _filterTreeStructure(List<Map<String, dynamic>> tree) {
     if (_searchQuery.isEmpty) {
@@ -218,16 +228,13 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     if (_isAccount(node)) {
       // For offline accounts, use AccountName/Name from the node (populated during offline tree build)
       if (node.containsKey('_isOfflineAccount') && node['_isOfflineAccount'] == true) {
-        // Check all possible field names for account name in offline mode
-        final accountName = node['AccountName'] ?? node['accountName'] ?? node['Name'] ?? '';
-        searchText = accountName.toString().toLowerCase();
+        searchText = _accountSearchText(node);
       } else {
         // For online accounts, look up the account data
         final enterpriseAccountId = node['enterpriseAccountId'];
         final account = _getAccountById(enterpriseAccountId);
         if (account != null) {
-          final accountName = account['AccountName'] ?? account['Name'] ?? '';
-          searchText = accountName.toString().toLowerCase();
+          searchText = _accountSearchText(account);
         }
       }
     } else {
@@ -324,11 +331,7 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
     // Apply search filter
     if (_searchQuery.isNotEmpty) {
       flatList = flatList.where((account) {
-        final accountName =
-            (account['AccountName'] ?? account['Name'] ?? '')
-                .toString()
-                .toLowerCase();
-        return accountName.contains(_searchQuery);
+        return _accountSearchText(account).contains(_searchQuery);
       }).toList();
     }
 

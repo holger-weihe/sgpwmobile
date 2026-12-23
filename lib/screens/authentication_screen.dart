@@ -109,6 +109,14 @@ class _AuthenticationScreenState extends State<AuthenticationScreen> {
   }
 
   Future<void> _handleBiometricLogin(String username) async {
+    // Biometric login unlocks one user's data, so it needs to know which.
+    if (username.trim().isEmpty) {
+      setState(() {
+        _errorMessage = 'Enter your username, then tap "Use Biometric".';
+      });
+      return;
+    }
+
     setState(() {
       _isLoading = true;
       _errorMessage = null;

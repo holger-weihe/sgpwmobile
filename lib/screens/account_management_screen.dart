@@ -44,6 +44,8 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
   bool _isTogglingBiometric = false;
   String? _errorMessage;
   String? _avatarBase64;
+  /// Avatars of the other registered users, by username, for the list.
+  Map<String, String> _userAvatars = {};
 
   @override
   void initState() {
@@ -87,9 +89,18 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
       users.removeWhere((u) => u.username == currentUser!.username);
       users.insert(0, currentUser);
 
+      // Avatars of the other users; the current user's is _avatarBase64.
+      final avatars = <String, String>{};
+      for (final u in users) {
+        if (u.username == currentUser.username) continue;
+        final avatar = await _avatarService.getAvatar(u.username);
+        if (avatar != null && avatar.isNotEmpty) avatars[u.username] = avatar;
+      }
+
       if (!mounted) return;
       setState(() {
         _users = users;
+        _userAvatars = avatars;
         _currentUser = currentUser;
         _isLoading = false;
       });
@@ -170,6 +181,29 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
         _isTogglingBiometric = false;
       });
     }
+  }
+
+  /// Small round avatar for a row of the Registered Users list, or the
+  /// person icon when the user has none.
+  Widget _buildUserAvatar(String? avatarBase64, bool isCurrentUser) {
+    if (avatarBase64 != null && avatarBase64.isNotEmpty) {
+      try {
+        return CircleAvatar(
+          radius: 20,
+          backgroundImage: MemoryImage(base64Decode(avatarBase64)),
+        );
+      } on FormatException {
+        // Fall through to the icon if the stored avatar is corrupt.
+      }
+    }
+    // Same width as the avatar, so the names line up in every row.
+    return SizedBox(
+      width: 40,
+      child: Icon(
+        Icons.person,
+        color: isCurrentUser ? Colors.blue : null,
+      ),
+    );
   }
 
   Future<void> _loadAvatar() async {
@@ -594,11 +628,11 @@ class _AccountManagementScreenState extends State<AccountManagementScreen> {
                                     ? Colors.blue[50]
                                     : null,
                                 child: ListTile(
-                                  leading: Icon(
-                                    Icons.person,
-                                    color: isCurrentUser
-                                        ? Colors.blue
-                                        : null,
+                                  leading: _buildUserAvatar(
+                                    isCurrentUser
+                                        ? _avatarBase64
+                                        : _userAvatars[user.username],
+                                    isCurrentUser,
                                   ),
                                   title: Text(
                                     user.username,

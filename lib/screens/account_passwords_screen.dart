@@ -595,22 +595,23 @@ class _AccountPasswordsScreenState extends State<AccountPasswordsScreen> {
               children: [
                 Row(
                   children: [
-                    Icon(
-                      _isListViewMode ? Icons.list : Icons.account_tree,
+                    const Icon(
+                      Icons.account_tree,
                       color: Colors.blue,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      _isListViewMode ? 'List View' : 'Tree View',
-                      style: const TextStyle(
+                    const Text(
+                      'Tree View',
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                   ],
                 ),
+                // On = Tree View (the default), off = flat account list.
                 Switch(
-                  value: _isListViewMode,
+                  value: !_isListViewMode,
                   onChanged: (value) {
                     _toggleViewMode();
                   },

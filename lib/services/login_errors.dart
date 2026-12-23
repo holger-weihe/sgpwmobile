@@ -1,0 +1,57 @@
+import 'dart:convert';
+
+/// A Safeguard login failure whose [message] is written for the user.
+class SafeguardLoginException implements Exception {
+  final String message;
+  SafeguardLoginException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// Turns an rSTS token endpoint error response into a message for the user.
+///
+/// [data] is the response body: a decoded JSON map, a JSON string, or null.
+String rstsErrorMessage(int? statusCode, Object? data) {
+  String? error;
+  String? description;
+  Object? body = data;
+  if (body is String && body.trim().startsWith('{')) {
+    try {
+      body = jsonDecode(body);
+    } catch (_) {
+      // Not JSON: fall through to the generic message.
+    }
+  }
+  if (body is Map) {
+    error = body['error']?.toString();
+    description = body['error_description']?.toString().trim();
+  }
+
+  if (error == 'unsupported_grant_type' ||
+      (description != null &&
+          description.toLowerCase().contains('grant type is not allowed'))) {
+    return 'This appliance does not allow password login. Ask your Safeguard '
+        'administrator to allow it, or use browser login instead.';
+  }
+  // rSTS reports a wrong password as invalid_request with "Access denied.".
+  if (error == 'invalid_grant' ||
+      (description != null &&
+          description.toLowerCase().replaceAll('.', '') == 'access denied')) {
+    return 'The username or password is wrong, or the account is locked or '
+        'disabled.';
+  }
+  if (description != null && description.isNotEmpty) {
+    return 'The appliance rejected the login: $description';
+  }
+  return statusCode != null
+      ? 'The appliance rejected the login (HTTP $statusCode).'
+      : 'The appliance rejected the login.';
+}
+
+/// A message for the user from any login error: the text of a
+/// [SafeguardLoginException], otherwise the error text without the
+/// "Exception: " prefixes that nested rethrows add.
+String loginErrorMessage(Object error) {
+  if (error is SafeguardLoginException) return error.message;
+  return error.toString().replaceAll('Exception: ', '').trim();
+}

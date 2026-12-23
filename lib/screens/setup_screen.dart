@@ -7,6 +7,7 @@ import '../models/user.dart';
 import '../models/auth_token.dart';
 import '../services/certificate_service.dart';
 import '../services/configuration_manager.dart';
+import '../services/login_errors.dart';
 import '../services/safeguard_service.dart';
 import '../services/tls_trust.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
@@ -49,6 +50,9 @@ class _SetupScreenState extends State<SetupScreen> {
   String? _privateKeyContent;
   bool _isLoading = false;
   String? _errorMessage;
+  // True after a failed password test login, until the user changes the
+  // provider, username or password or tests again.
+  bool _passwordLoginTestFailed = false;
   Timer? _providerDebounceTimer;
   
   // Password login related
@@ -317,6 +321,7 @@ class _SetupScreenState extends State<SetupScreen> {
           _selectedProviderData = null;
           _currentAuthToken = null;
           _savedRstsProviderId = null;
+          _passwordLoginTestFailed = false;
           _browserLogin = false;
           // Clear the password auth token from SafeguardService too
           if (widget.safeguardService != null) {
@@ -522,7 +527,10 @@ class _SetupScreenState extends State<SetupScreen> {
       return;
     }
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _passwordLoginTestFailed = false;
+    });
 
     try {
       final serverAddress = _serverAddressController.text.trim();
@@ -582,9 +590,10 @@ class _SetupScreenState extends State<SetupScreen> {
     } catch (e) {
       setState(() {
         _errorMessage = TlsTrust.isCertificateError(e)
-            ? 'Test connection failed: the server certificate is not trusted. '
+            ? 'Test login failed: the server certificate is not trusted. '
                 'Use "Check server certificate" to review and trust it.'
-            : 'Test connection failed: ${e.toString()}';
+            : 'Test login failed: ${loginErrorMessage(e)}';
+        _passwordLoginTestFailed = true;
         _isLoading = false;
       });
     }
@@ -1037,7 +1046,9 @@ class _SetupScreenState extends State<SetupScreen> {
           ExpansionTile(
             title: Row(
               children: [
-                if (_selectedAuthProvider != null && _passwordLoginUsernameController.text.isNotEmpty)
+                if (_passwordLoginTestFailed)
+                  Icon(Icons.error, color: Colors.red.shade700, size: 20)
+                else if (_selectedAuthProvider != null && _passwordLoginUsernameController.text.isNotEmpty)
                   Icon(Icons.check_circle, color: Colors.green.shade700, size: 20)
                 else
                   Icon(Icons.info_outline, color: Colors.grey.shade700, size: 20),
@@ -1089,6 +1100,7 @@ class _SetupScreenState extends State<SetupScreen> {
                             .toList(),
                         onChanged: (value) {
                           setState(() {
+                            _passwordLoginTestFailed = false;
                             _selectedAuthProvider = value;
                             _selectedProviderData = _authenticationProviders
                                 .firstWhere((p) => p['Name'] == value, orElse: () => {});
@@ -1106,6 +1118,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: _passwordLoginUsernameController,
+                      onChanged: (_) => setState(() => _passwordLoginTestFailed = false),
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),
                         hintText: 'Enter your username',
@@ -1123,6 +1136,7 @@ class _SetupScreenState extends State<SetupScreen> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: _passwordLoginPasswordController,
+                      onChanged: (_) => setState(() => _passwordLoginTestFailed = false),
                       obscureText: true,
                       decoration: const InputDecoration(
                         border: OutlineInputBorder(),

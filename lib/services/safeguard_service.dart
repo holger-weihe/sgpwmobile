@@ -12,6 +12,7 @@ import 'database_service.dart';
 import 'data_encryption_service.dart';
 import 'tls_trust.dart';
 import 'browser_login.dart';
+import 'login_errors.dart';
 import 'package:sgpwmobile/utils/app_log.dart';
 
 class SafeguardService {
@@ -110,6 +111,9 @@ class SafeguardService {
       
       _currentToken = apiToken;
       return apiToken;
+    } on SafeguardLoginException catch (e) {
+      appLog('[AUTH_PASSWORD] ✗ Password authentication failed: $e');
+      rethrow;
     } catch (e) {
       appLog('[AUTH_PASSWORD] ✗ Password authentication failed: $e');
       throw Exception('Password authentication failed: $e');
@@ -165,31 +169,26 @@ class SafeguardService {
           return token;
         }
         throw Exception('Response does not contain access_token');
-      } else if (response.statusCode == 400) {
-        final errorBody = response.data.toString();
-        appLog('[RSTS] ✗ 400 Bad Request: $errorBody');
-        if (errorBody.contains('invalid_grant')) {
-          throw Exception(
-            'Invalid credentials or Resource Owner Grant is disabled on the appliance. '
-            'Please verify credentials or contact your Safeguard administrator.',
-          );
-        }
-        throw Exception('Invalid request: $errorBody');
       } else {
-        throw Exception(
-          'RSTS token request failed (${response.statusCode}): ${response.data}',
+        appLog('[RSTS] ✗ ${response.statusCode}: ${response.data}');
+        throw SafeguardLoginException(
+          rstsErrorMessage(response.statusCode, response.data),
         );
       }
     } on DioException catch (e) {
       appLog('[RSTS] ✗ DioException: $e');
-      if (e.response?.statusCode == 400) {
-        final errorBody = e.response?.data.toString() ?? '';
-        if (errorBody.contains('invalid_grant')) {
-          throw Exception(
-            'Invalid credentials or Resource Owner Grant is disabled on the appliance. '
-            'Please verify credentials or contact your Safeguard administrator.',
-          );
-        }
+      if (e.response != null) {
+        throw SafeguardLoginException(
+          rstsErrorMessage(e.response!.statusCode, e.response!.data),
+        );
+      }
+      if (!TlsTrust.isCertificateError(e) &&
+          (e.type == DioExceptionType.connectionError ||
+              e.type == DioExceptionType.connectionTimeout)) {
+        throw SafeguardLoginException(
+          'Could not reach the appliance at $serverAddress. Check the '
+          'address and the network connection.',
+        );
       }
       rethrow;
     } catch (e) {
